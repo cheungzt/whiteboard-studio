@@ -494,6 +494,24 @@ export default function App() {
     void recorder.beginRecording();
   }, [recorder.beginRecording, scene.script]);
 
+  const syncInspectorFromCanvas = useCallback(() => {
+    window.setTimeout(() => {
+      if (!excalidrawApi) return;
+      const appState = excalidrawApi.getAppState();
+      const selectedIds = appState.selectedElementIds ?? {};
+      const selectedElements = excalidrawApi
+        .getSceneElements()
+        .filter((element: any) => selectedIds[element.id]);
+      if (appState.activeTool?.type === "text" || selectedElements.some((element: any) => element.type === "text")) {
+        setInspectorMode("text");
+        setSelectionLabel(selectedElements.length ? `已选 ${selectedElements.length} 个文字对象` : "文字工具");
+      } else if (selectedElements.length) {
+        setInspectorMode("shapes");
+        setSelectionLabel(`已选 ${selectedElements.length} 个图形`);
+      }
+    }, 0);
+  }, [excalidrawApi]);
+
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement;
@@ -502,6 +520,10 @@ export default function App() {
         event.preventDefault();
         if (recorder.status === "recording" || recorder.status === "paused") void finishTake();
         else if (recorder.status === "preview" || recorder.status === "completed") beginTake();
+      }
+      if (event.key.toLowerCase() === "t" && !event.metaKey && !event.ctrlKey && !event.altKey) {
+        setInspectorMode("text");
+        setSelectionLabel("文字工具");
       }
       if (event.key.toLowerCase() === "p" && recorder.status === "recording") recorder.pause();
       else if (event.key.toLowerCase() === "p" && recorder.status === "paused") recorder.resume();
@@ -536,7 +558,7 @@ export default function App() {
         </header>
         <div className="workspace">
           <SceneSidebar scenes={scenes} activeId={activeId} locked={recordingLocked} />
-          <section className="stage-column">
+          <section className="stage-column" onPointerDownCapture={syncInspectorFromCanvas}>
             <div className="infinite-canvas">
               <WhiteboardCanvas
                 sceneId={scene.id}
