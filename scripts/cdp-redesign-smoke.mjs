@@ -31,13 +31,15 @@ const evaluate = async (expression) => {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 await send("Runtime.enable");
+await send("Page.enable");
+await send("Page.reload", { ignoreCache: true });
 await send("Emulation.setDeviceMetricsOverride", {
   width: 1440,
   height: 1000,
   deviceScaleFactor: 1,
   mobile: false,
 });
-await wait(800);
+await wait(1800);
 
 console.log("infinite canvas:", await evaluate(`Boolean(document.querySelector(".infinite-canvas .excalidraw"))`));
 console.log("fixed frame removed:", await evaluate(`!document.querySelector(".recording-frame")`));
@@ -72,12 +74,13 @@ await evaluate(`document.querySelectorAll(".theme-card")[0]?.click()`);
 await wait(250);
 console.log("active theme:", await evaluate(`document.querySelector(".theme-card.active strong")?.textContent`));
 
-const previewWasHidden = await evaluate(`document.querySelector(".preview-window")?.classList.contains("is-hidden")`);
-if (previewWasHidden) {
-  await evaluate(`Array.from(document.querySelectorAll(".top-action")).find((button) => button.textContent.includes("成片预览"))?.click()`);
+const guideWasHidden = await evaluate(`!document.querySelector(".capture-guide")?.classList.contains("visible")`);
+if (guideWasHidden) {
+  await evaluate(`Array.from(document.querySelectorAll(".top-action")).find((button) => button.textContent.includes("录制范围"))?.click()`);
   await wait(150);
 }
-console.log("preview visible:", await evaluate(`!document.querySelector(".preview-window")?.classList.contains("is-hidden")`));
+console.log("capture guide visible:", await evaluate(`document.querySelector(".capture-guide")?.classList.contains("visible")`));
+console.log("separate preview removed:", await evaluate(`!document.querySelector(".preview-window")`));
 
 const teleprompterWasOpen = await evaluate(`Boolean(document.querySelector(".teleprompter-window"))`);
 if (!teleprompterWasOpen) {

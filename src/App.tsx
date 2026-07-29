@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Excalidraw, exportToCanvas } from "@excalidraw/excalidraw";
+import { Excalidraw } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { CJK_FONTS, LATIN_FONTS, compositeFamily } from "./fonts";
 import { deleteTake, loadTakes, saveTake } from "./db";
@@ -21,6 +21,12 @@ const EXCALIDRAW_UI_OPTIONS = {
     toggleTheme: false,
   },
 } as const;
+
+const DEFAULT_CAPTURE_SIZES: Record<AspectRatio, number> = {
+  "16:9": 90,
+  "3:4": 80,
+  "9:16": 80,
+};
 
 const WhiteboardCanvas = memo(
   ({
@@ -51,6 +57,7 @@ const WhiteboardCanvas = memo(
 );
 
 type InspectorMode = "content" | "text" | "shapes";
+type LockedViewport = { scrollX: number; scrollY: number; zoom: any };
 
 function FontChoiceGrid({
   label,
@@ -329,19 +336,65 @@ export default function App() {
   const [takes, setTakes] = useState<Take[]>([]);
   const [notice, setNotice] = useState("");
   const [excalidrawApi, setExcalidrawApi] = useState<any>(null);
-  const [previewVisible, setPreviewVisible] = useState(false);
+  const [captureGuideVisible, setCaptureGuideVisible] = useState(false);
+  const [captureLocked, setCaptureLocked] = useState(false);
+  const [captureSizes, setCaptureSizes] = useState(DEFAULT_CAPTURE_SIZES);
+  const [cameraScale, setCameraScale] = useState(20);
+  const [cameraBorderWidth, setCameraBorderWidth] = useState(8);
+  const [cameraSettingsOpen, setCameraSettingsOpen] = useState(false);
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("content");
   const [selectionLabel, setSelectionLabel] = useState("当前分镜");
   const whiteboardCanvas = useRef<HTMLCanvasElement>(document.createElement("canvas"));
   const outputCanvas = useRef<HTMLCanvasElement>(null);
   const cameraVideo = useRef<HTMLVideoElement>(null);
-  const exportSeq = useRef(0);
+  const drawFrameRef = useRef<() => void>(() => {});
+  const excalidrawApiRef = useRef<any>(null);
+  const captureLockedRef = useRef(false);
+  const lockedViewportRef = useRef<LockedViewport | null>(null);
+  const captureResizeRef = useRef<{
+    ratio: AspectRatio;
+    centerX: number;
+    centerY: number;
+    stageWidth: number;
+    stageHeight: number;
+  } | null>(null);
   const snapshotKey = useRef("");
   const inspectorSignal = useRef("");
   const theme = getTheme(scene.theme);
   const titleFont = compositeFamily(scene.titleCjk, scene.titleLatin);
   const bodyFont = compositeFamily(scene.bodyCjk, scene.bodyLatin);
+
+  const captureVisibleBoard = useCallback(() => {
+    const source = document.querySelector<HTMLCanvasElement>(
+      ".infinite-canvas canvas.excalidraw__canvas.static",
+    );
+    const guide = document.querySelector<HTMLElement>(".capture-guide");
+    if (!source || !guide || !source.width || !source.height) return;
+    const sourceRect = source.getBoundingClientRect();
+    const guideRect = guide.getBoundingClientRect();
+    if (!sourceRect.width || !sourceRect.height || !guideRect.width || !guideRect.height) return;
+
+    const pixelRatioX = source.width / sourceRect.width;
+    const pixelRatioY = source.height / sourceRect.height;
+    const sx = Math.max(0, (guideRect.left - sourceRect.left) * pixelRatioX);
+    const sy = Math.max(0, (guideRect.top - sourceRect.top) * pixelRatioY);
+    const sw = Math.min(guideRect.width * pixelRatioX, source.width - sx);
+    const sh = Math.min(guideRect.height * pixelRatioY, source.height - sy);
+    if (sw <= 0 || sh <= 0) return;
+
+    const target = whiteboardCanvas.current;
+    const width = Math.max(1, Math.round(sw));
+    const height = Math.max(1, Math.round(sh));
+    if (target.width !== width || target.height !== height) {
+      target.width = width;
+      target.height = height;
+    }
+    const context = target.getContext("2d");
+    if (!context) return;
+    context.clearRect(0, 0, width, height);
+    context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
+  }, []);
 
   const recorder = useRecorder({
     sceneId: scene.id,
@@ -355,12 +408,21 @@ export default function App() {
     body: scene.body,
     headlineFont: titleFont,
     bodyFont,
+    captureWhiteboard: captureVisibleBoard,
+    cameraScale: cameraScale / 100,
+    cameraBorderWidth,
   });
+  drawFrameRef.current = recorder.drawFrame;
 
   const recordingLocked = ["countdown", "recording", "paused", "finalizing"].includes(recorder.status);
 
   useEffect(() => void hydrate(), [hydrate]);
   useEffect(() => void loadTakes(scene.id).then(setTakes), [scene.id]);
+  useEffect(() => {
+    captureLockedRef.current = false;
+    lockedViewportRef.current = null;
+    setCaptureLocked(false);
+  }, [activeId]);
 
   useEffect(() => {
     if (!excalidrawApi || !scene.snapshot) return;
@@ -368,11 +430,65 @@ export default function App() {
       elements: scene.snapshot.elements,
       appState: { ...scene.snapshot.appState, viewBackgroundColor: theme.canvas },
     });
-  }, [activeId, excalidrawApi]);
+  }, [activeId, excalidrawApi, scene.snapshot, theme.canvas]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      captureVisibleBoard();
+      drawFrameRef.current();
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [aspectRatio, cameraBorderWidth, cameraScale, captureGuideVisible, captureSizes, captureVisibleBoard, theme.canvas]);
+
+  useEffect(() => {
+    const resize = (event: PointerEvent) => {
+      const drag = captureResizeRef.current;
+      if (!drag) return;
+      const landscape = drag.ratio === "16:9";
+      const pixels = landscape
+        ? Math.abs(event.clientX - drag.centerX) * 2
+        : Math.abs(event.clientY - drag.centerY) * 2;
+      const stageSize = landscape ? drag.stageWidth : drag.stageHeight;
+      const nextSize = Math.min(96, Math.max(40, pixels / stageSize * 100));
+      setCaptureSizes((current) => ({ ...current, [drag.ratio]: nextSize }));
+    };
+    const stop = () => { captureResizeRef.current = null; };
+    window.addEventListener("pointermove", resize);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    return () => {
+      window.removeEventListener("pointermove", resize);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+  }, []);
 
   const exportBoard = useCallback(
-    async (elements: readonly any[], appState: any, files: any) => {
-      const currentSeq = ++exportSeq.current;
+    (elements: readonly any[], appState: any, files: any) => {
+      const lockedViewport = lockedViewportRef.current;
+      const appZoom = appState.zoom?.value ?? appState.zoom;
+      const lockedZoom = lockedViewport?.zoom?.value ?? lockedViewport?.zoom;
+      const viewportMoved = Boolean(
+        captureLockedRef.current &&
+        lockedViewport &&
+        (
+          Math.abs(appState.scrollX - lockedViewport.scrollX) > 0.01 ||
+          Math.abs(appState.scrollY - lockedViewport.scrollY) > 0.01 ||
+          Math.abs(appZoom - lockedZoom) > 0.0001
+        ),
+      );
+      if (viewportMoved && lockedViewport) {
+        excalidrawApiRef.current?.updateScene({
+          appState: {
+            scrollX: lockedViewport.scrollX,
+            scrollY: lockedViewport.scrollY,
+            zoom: lockedViewport.zoom,
+          },
+        });
+      }
+      const stableScrollX = viewportMoved && lockedViewport ? lockedViewport.scrollX : appState.scrollX;
+      const stableScrollY = viewportMoved && lockedViewport ? lockedViewport.scrollY : appState.scrollY;
+      const stableZoom = viewportMoved && lockedViewport ? lockedViewport.zoom : appState.zoom;
       const selectedIds = Object.keys(appState.selectedElementIds ?? {}).filter(
         (id) => appState.selectedElementIds[id],
       );
@@ -390,41 +506,81 @@ export default function App() {
           setSelectionLabel("当前分镜");
         }
       }
-      const nextSnapshotKey = elements
-        .map((element) => `${element.id}:${element.version}:${element.isDeleted ? 1 : 0}`)
-        .join("|");
+      const nextSnapshotKey = [
+        elements.map((element) => `${element.id}:${element.version}:${element.isDeleted ? 1 : 0}`).join("|"),
+        stableScrollX,
+        stableScrollY,
+        stableZoom?.value ?? stableZoom,
+        appState.viewBackgroundColor,
+      ].join(":");
       if (nextSnapshotKey !== snapshotKey.current) {
         snapshotKey.current = nextSnapshotKey;
         updateScene(scene.id, {
           snapshot: {
             elements,
             appState: {
-              scrollX: appState.scrollX,
-              scrollY: appState.scrollY,
-              zoom: appState.zoom,
-              viewBackgroundColor: theme.canvas,
+              scrollX: stableScrollX,
+              scrollY: stableScrollY,
+              zoom: stableZoom,
+              viewBackgroundColor: appState.viewBackgroundColor ?? theme.canvas,
             },
             files,
           },
         });
       }
-      try {
-        const canvas = await exportToCanvas({
-          elements,
-          appState: { ...appState, exportBackground: false, viewBackgroundColor: "transparent" },
-          files,
-          getDimensions: () => ({ width: 1400, height: 900, scale: 1 }),
-        });
-        if (currentSeq === exportSeq.current) {
-          whiteboardCanvas.current = canvas;
-          recorder.drawFrame();
-        }
-      } catch {
-        setNotice("白板中有无法导出的素材；请移除跨域图片后再录制。");
-      }
+      requestAnimationFrame(() => {
+        captureVisibleBoard();
+        drawFrameRef.current();
+      });
     },
-    [recorder.drawFrame, scene.id, theme.canvas, updateScene],
+    [captureVisibleBoard, scene.id, theme.canvas, updateScene],
   );
+
+  const handleExcalidrawReady = useCallback((api: any) => {
+    excalidrawApiRef.current = api;
+    setExcalidrawApi(api);
+  }, []);
+
+  const lockCaptureViewport = useCallback(() => {
+    const appState = excalidrawApiRef.current?.getAppState();
+    if (!appState) return;
+    lockedViewportRef.current = {
+      scrollX: appState.scrollX,
+      scrollY: appState.scrollY,
+      zoom: appState.zoom,
+    };
+    captureLockedRef.current = true;
+    setCaptureLocked(true);
+    setCaptureGuideVisible(true);
+  }, []);
+
+  const toggleCaptureLock = useCallback(() => {
+    if (captureLockedRef.current) {
+      captureLockedRef.current = false;
+      lockedViewportRef.current = null;
+      setCaptureLocked(false);
+      return;
+    }
+    lockCaptureViewport();
+  }, [lockCaptureViewport]);
+
+  const beginCaptureResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
+    if (recordingLocked) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const guide = event.currentTarget.closest<HTMLElement>(".capture-guide");
+    const stage = event.currentTarget.closest<HTMLElement>(".stage-column");
+    if (!guide || !stage) return;
+    const guideRect = guide.getBoundingClientRect();
+    const stageRect = stage.getBoundingClientRect();
+    captureResizeRef.current = {
+      ratio: aspectRatio,
+      centerX: guideRect.left + guideRect.width / 2,
+      centerY: guideRect.top + guideRect.height / 2,
+      stageWidth: stageRect.width,
+      stageHeight: stageRect.height,
+    };
+  }, [aspectRatio, recordingLocked]);
 
   const applyCurrentTheme = useCallback((themeId: Scene["theme"]) => {
     if (!excalidrawApi) return;
@@ -484,15 +640,16 @@ export default function App() {
   };
 
   const requestDevices = useCallback(() => {
-    setPreviewVisible(true);
+    setCaptureGuideVisible(true);
     void recorder.requestDevices();
   }, [recorder.requestDevices]);
 
   const beginTake = useCallback(() => {
-    setPreviewVisible(true);
+    setCaptureGuideVisible(true);
+    lockCaptureViewport();
     if (scene.script) setTeleprompterOpen(true);
     void recorder.beginRecording();
-  }, [recorder.beginRecording, scene.script]);
+  }, [lockCaptureViewport, recorder.beginRecording, scene.script]);
 
   const syncInspectorFromCanvas = useCallback(() => {
     window.setTimeout(() => {
@@ -543,15 +700,15 @@ export default function App() {
           <div className="brand"><span className="brand-mark">W</span><strong>Whiteboard Studio</strong><em>LOCAL</em></div>
           <div className="save-state"><span /> 已自动保存到本地</div>
           <div className="top-controls">
-            <button className={`top-action ${previewVisible ? "active" : ""}`} onClick={() => setPreviewVisible((value) => !value)}>
-              ▣ 成片预览
+            <button className={`top-action ${captureGuideVisible ? "active" : ""}`} onClick={() => setCaptureGuideVisible((value) => !value)}>
+              ▣ 录制范围
             </button>
             <button className={`top-action ${teleprompterOpen ? "active" : ""}`} onClick={() => setTeleprompterOpen((value) => !value)}>
               ☷ 提词器
             </button>
             <div className="ratio-control" aria-label="视频比例">
               {(["16:9", "3:4", "9:16"] as AspectRatio[]).map((ratio) => (
-                <button key={ratio} className={aspectRatio === ratio ? "active" : ""} onClick={() => setAspectRatio(ratio)} disabled={recordingLocked}>{ratio}</button>
+                <button key={ratio} className={aspectRatio === ratio ? "active" : ""} onClick={() => setAspectRatio(ratio)} disabled={recordingLocked || captureLocked}>{ratio}</button>
               ))}
             </div>
           </div>
@@ -563,31 +720,90 @@ export default function App() {
               <WhiteboardCanvas
                 sceneId={scene.id}
                 initialData={scene.snapshot}
-                onReady={setExcalidrawApi}
+                onReady={handleExcalidrawReady}
                 onChange={exportBoard}
                 colorTheme={scene.theme === "chalk" ? "dark" : "light"}
               />
             </div>
+            <div
+              className={`capture-guide ratio-${aspectRatio.replace(":", "-")} ${captureGuideVisible ? "visible" : ""}`}
+              aria-hidden={!captureGuideVisible}
+              style={aspectRatio === "16:9"
+                ? { width: `${captureSizes[aspectRatio]}%` }
+                : { height: `${captureSizes[aspectRatio]}%` }}
+            >
+              <canvas
+                ref={outputCanvas}
+                className="capture-output-canvas"
+                aria-label="录制画面"
+              />
+              <span className="capture-guide-label">录制区域 · {aspectRatio}</span>
+              <div className="capture-guide-controls">
+                <button
+                  className={`capture-lock-toggle ${captureLocked ? "active" : ""}`}
+                  onClick={toggleCaptureLock}
+                  disabled={recordingLocked}
+                >
+                  {captureLocked ? "🔒 构图已锁定" : "锁定构图"}
+                </button>
+                <button
+                  className={`camera-settings-toggle ${cameraSettingsOpen ? "active" : ""}`}
+                  onClick={() => setCameraSettingsOpen((value) => !value)}
+                >
+                  头像设置
+                </button>
+                {cameraSettingsOpen && (
+                  <div className="camera-settings-popover" onPointerDown={(event) => event.stopPropagation()}>
+                    <label>
+                      <span>头像尺寸 <b>{cameraScale}%</b></span>
+                      <input
+                        aria-label="头像尺寸"
+                        type="range"
+                        min="14"
+                        max="44"
+                        value={cameraScale}
+                        onChange={(event) => setCameraScale(Number(event.target.value))}
+                      />
+                    </label>
+                    <label>
+                      <span>边框粗细 <b>{cameraBorderWidth}px</b></span>
+                      <input
+                        aria-label="头像边框粗细"
+                        type="range"
+                        min="0"
+                        max="24"
+                        value={cameraBorderWidth}
+                        onChange={(event) => setCameraBorderWidth(Number(event.target.value))}
+                      />
+                    </label>
+                  </div>
+                )}
+              </div>
+              <button
+                className="capture-resize-handle"
+                aria-label="拖动调整录制区域大小"
+                title="拖动调整大小，双击恢复默认"
+                onPointerDown={beginCaptureResize}
+                onDoubleClick={() => setCaptureSizes((current) => ({
+                  ...current,
+                  [aspectRatio]: DEFAULT_CAPTURE_SIZES[aspectRatio],
+                }))}
+                disabled={recordingLocked}
+              />
+              <video
+                ref={cameraVideo}
+                className="camera-source-video"
+                autoPlay
+                muted
+                playsInline
+              />
+              {recorder.countdown > 0 && <div className="countdown">{recorder.countdown}</div>}
+              {recorder.status === "paused" && <div className="paused-badge">PAUSED</div>}
+            </div>
             <div className="canvas-status">
               <span className="live-dot" />
               无限白板
-              <small>滚轮缩放 · 空格拖动画布</small>
-            </div>
-            <div className={`preview-window ${previewVisible ? "" : "is-hidden"}`}>
-              <header>
-                <div>
-                  <span className={recorder.status === "recording" ? "recording" : ""} />
-                  <strong>{recorder.status === "recording" ? "正在录制" : recorder.status === "paused" ? "已暂停" : "成片预览"}</strong>
-                  <small>{aspectRatio}</small>
-                </div>
-                <button onClick={() => setPreviewVisible(false)} aria-label="关闭成片预览">×</button>
-              </header>
-              <div className={`preview-viewport ratio-${aspectRatio.replace(":", "-")}`} style={{ background: theme.canvas }}>
-                <canvas ref={outputCanvas} className="preview-canvas" aria-label="成片预览" />
-                <video ref={cameraVideo} className={`camera-bubble ${recorder.mediaStream ? "visible" : ""}`} muted playsInline />
-                {recorder.countdown > 0 && <div className="countdown">{recorder.countdown}</div>}
-                {recorder.status === "paused" && <div className="paused-badge">PAUSED</div>}
-              </div>
+              <small>{captureLocked ? "构图已锁定 · 仍可编辑框内内容" : "滚轮缩放 · 空格拖动画布"}</small>
             </div>
             <div className="record-dock">
               <div className="timer"><span className={recorder.status === "recording" ? "recording" : ""} /> {formatTime(recorder.elapsedMs)}</div>

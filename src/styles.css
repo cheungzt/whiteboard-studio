@@ -84,6 +84,7 @@ button { color: inherit; }
 .stage-column { min-width: 0; min-height: 0; position: relative; overflow: hidden; background: #fff; }
 .infinite-canvas { position: absolute; inset: 0; }
 .infinite-canvas .excalidraw { --color-primary: #161616; --color-primary-darker: #000; }
+.infinite-canvas .excalidraw__canvas.interactive { z-index: 10 !important; }
 .canvas-status {
   position: absolute; z-index: 8; left: 14px; top: 14px; display: flex; align-items: center; gap: 5px;
   padding: 6px 8px; border: 1px solid #d4d5ce; background: #f7f7f3e8; backdrop-filter: blur(8px);
@@ -91,33 +92,64 @@ button { color: inherit; }
 }
 .canvas-status small { color: #8a8c84; margin-left: 4px; }
 .live-dot { display: inline-block; width: 7px; height: 7px; border: 1px solid #777; border-radius: 50%; margin-right: 5px; }
-.preview-window {
-  position: absolute; z-index: 15; right: 14px; top: 14px; width: 330px; overflow: hidden;
-  border: 1px solid #aaa; border-radius: 8px; background: #f7f7f3;
-  box-shadow: 0 12px 36px #191a1529;
+.capture-guide {
+  position: absolute; z-index: auto; inset: 0; margin: auto;
+  opacity: 0; visibility: hidden; pointer-events: none; overflow: hidden;
+  transition: width .18s, height .18s, opacity .15s;
 }
-.preview-window.is-hidden { display: none; }
-.preview-window > header {
-  height: 34px; padding: 0 8px 0 10px; display: flex; align-items: center; justify-content: space-between;
-  border-bottom: 1px solid #d0d1ca; background: #f7f7f3;
+.capture-guide.visible { opacity: 1; visibility: visible; }
+.capture-guide::after {
+  content: ""; position: absolute; z-index: 20; inset: 0; pointer-events: none;
+  border: 2px solid var(--yellow); outline: 1px solid #171815;
+  box-shadow: 0 0 0 9999px #00000012, 0 8px 28px #0000001c;
 }
-.preview-window > header div { display: flex; align-items: center; gap: 6px; }
-.preview-window > header span { width: 7px; height: 7px; border: 1px solid #777; border-radius: 50%; }
-.preview-window > header span.recording { border: 0; background: #ec4b45; box-shadow: 0 0 0 3px #ec4b4524; }
-.preview-window > header strong { font-size: 10px; }
-.preview-window > header small { color: #83857d; font: 700 8px/1 monospace; }
-.preview-window > header button { border: 0; background: transparent; font-size: 18px; cursor: pointer; }
-.preview-viewport { position: relative; overflow: hidden; transition: width .18s, aspect-ratio .18s; }
-.preview-viewport.ratio-16-9 { width: 100%; aspect-ratio: 16 / 9; }
-.preview-viewport.ratio-3-4 { width: 250px; aspect-ratio: 3 / 4; margin: 0 auto; }
-.preview-viewport.ratio-9-16 { width: 190px; aspect-ratio: 9 / 16; margin: 0 auto; }
-.preview-canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
-.camera-bubble {
-  display: none; position: absolute; z-index: 5; right: 4.5%; bottom: 5%; width: 20%; aspect-ratio: 1;
-  border-radius: 50%; object-fit: cover; transform: scaleX(-1); border: 2px solid #111; background: #222;
+.capture-guide.ratio-16-9 { max-width: 96%; aspect-ratio: 16 / 9; }
+.capture-guide.ratio-3-4 { max-height: 96%; aspect-ratio: 3 / 4; }
+.capture-guide.ratio-9-16 { max-height: 96%; aspect-ratio: 9 / 16; }
+.capture-guide-label {
+  position: absolute; z-index: 30; left: 8px; top: 8px; padding: 5px 7px;
+  color: #111; background: var(--yellow); border: 1px solid #111; border-radius: 4px;
+  font: 800 8px/1 monospace; letter-spacing: .04em;
 }
-.camera-bubble.visible { display: block; }
-.countdown { position: absolute; z-index: 20; inset: 0; display: grid; place-items: center; font: 800 76px/1 Oswald, sans-serif; color: #fff; background: #0008; }
+.capture-guide-controls {
+  position: absolute; z-index: 30; right: 8px; top: 8px;
+  display: flex; align-items: center; gap: 6px; pointer-events: auto;
+}
+.capture-guide-controls button {
+  border: 1px solid #ffffff42; background: #111d; color: #fff; border-radius: 4px;
+  padding: 6px 8px; font-size: 8px; font-weight: 800; cursor: pointer;
+}
+.capture-guide-controls button.active { color: #111; background: var(--yellow); border-color: #111; }
+.capture-guide-controls button:disabled { cursor: default; opacity: .85; }
+.camera-settings-popover {
+  position: absolute; right: 0; top: calc(100% + 7px); width: 210px;
+  padding: 10px; color: #fff; background: #111e; border: 1px solid #ffffff30;
+  border-radius: 6px; box-shadow: 0 8px 24px #0004; backdrop-filter: blur(10px);
+}
+.camera-settings-popover label { display: flex; flex-direction: column; gap: 6px; }
+.camera-settings-popover label + label { margin-top: 10px; }
+.camera-settings-popover span { display: flex; justify-content: space-between; font-size: 9px; }
+.camera-settings-popover b { color: var(--yellow); font-family: monospace; }
+.camera-settings-popover input { width: 100%; accent-color: var(--yellow); }
+.capture-resize-handle {
+  position: absolute; z-index: 30; right: 7px; bottom: 7px; width: 22px; height: 22px;
+  border: 1px solid #111; border-radius: 4px; background: var(--yellow); pointer-events: auto;
+  cursor: nwse-resize; box-shadow: 0 2px 7px #0003;
+}
+.capture-resize-handle::before {
+  content: ""; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px;
+  border-right: 2px solid #111; border-bottom: 2px solid #111;
+}
+.capture-resize-handle:disabled { cursor: default; opacity: .65; }
+.capture-output-canvas {
+  position: absolute; z-index: 2; inset: 0; width: 100%; height: 100%;
+  display: block; pointer-events: none;
+}
+.camera-source-video {
+  position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%;
+  object-fit: cover; opacity: .001; pointer-events: none;
+}
+.countdown { position: absolute; z-index: 20; inset: 0; display: grid; place-items: center; font: 800 clamp(64px, 10vw, 160px)/1 Oswald, sans-serif; color: #fff; background: #0008; }
 .paused-badge { position: absolute; z-index: 20; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--yellow); color: #111; font: 800 11px/1 monospace; padding: 8px 11px; }
 .record-dock {
   position: absolute; z-index: 20; left: 50%; bottom: 15px; transform: translateX(-50%);
@@ -197,7 +229,7 @@ button { color: inherit; }
 .take button.danger { color: #a22d29; }
 
 .is-recording .scene-sidebar, .is-recording .inspector, .is-recording .takes-bar { opacity: .35; pointer-events: none; }
-.is-recording .preview-window { box-shadow: 0 0 0 2px #e84a43, 0 12px 36px #191a1530; }
+.is-recording .capture-guide::after { border-color: #ec4b45; box-shadow: 0 0 0 9999px #0000001f, 0 0 0 2px #ec4b45; }
 
 .teleprompter-window {
   position: fixed; z-index: 100; width: 520px; max-width: calc(100vw - 24px); color: #fff;

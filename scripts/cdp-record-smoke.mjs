@@ -31,10 +31,67 @@ const evaluate = async (expression) => {
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 await send("Runtime.enable");
-await wait(1200);
+await send("Page.enable");
+await send("Page.reload", { ignoreCache: true });
+await wait(1800);
 console.log(await evaluate(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("开启摄像头"))?.click(), "permission requested"`));
 await wait(1800);
 console.log("after permission:", await evaluate(`document.querySelector(".record-dock")?.innerText`));
+console.log("capture guide:", await evaluate(`document.querySelector(".capture-guide")?.classList.contains("visible")`));
+console.log(await evaluate(`document.querySelector(".camera-settings-toggle")?.click(), "camera settings opened"`));
+await wait(200);
+console.log(await evaluate(`(() => {
+  const size = document.querySelector('[aria-label="头像尺寸"]');
+  const border = document.querySelector('[aria-label="头像边框粗细"]');
+  const setRange = (input, value) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+  setRange(size, "40");
+  setRange(border, "18");
+  return "camera parameters changed";
+})()`));
+await wait(200);
+console.log("camera parameters:", await evaluate(`(() => ({
+  size: document.querySelector('[aria-label="头像尺寸"]')?.value,
+  border: document.querySelector('[aria-label="头像边框粗细"]')?.value,
+}))()`));
+console.log("camera frame:", await evaluate(`(() => {
+  const video = document.querySelector(".camera-source-video");
+  const canvas = document.querySelector(".capture-output-canvas");
+  if (!video || !canvas) return { readyState: -1, visiblePixels: false };
+  const scale = Number(document.querySelector('[aria-label="头像尺寸"]')?.value ?? 20) / 100;
+  const diameter = Math.round(Math.min(canvas.width, canvas.height) * scale);
+  const left = canvas.width - diameter - canvas.width * 0.045;
+  const top = canvas.height - diameter - canvas.height * 0.055;
+  const x = left + diameter / 2;
+  const y = top + diameter / 2;
+  const context = canvas.getContext("2d");
+  const pixel = Array.from(context.getImageData(x, y, 1, 1).data);
+  const background = Array.from(context.getImageData(3, canvas.height - 3, 1, 1).data);
+  let changedSamples = 0;
+  for (let sampleY = top; sampleY < top + diameter; sampleY += 12) {
+    for (let sampleX = left; sampleX < left + diameter; sampleX += 12) {
+      const sample = Array.from(context.getImageData(sampleX, sampleY, 1, 1).data);
+      if (sample.slice(0, 3).some((channel, index) => Math.abs(channel - background[index]) > 8)) changedSamples += 1;
+    }
+  }
+  return {
+    readyState: video.readyState,
+    paused: video.paused,
+    streamActive: video.srcObject?.active ?? false,
+    tracks: video.srcObject?.getTracks().map((track) => ({
+      kind: track.kind,
+      readyState: track.readyState,
+      enabled: track.enabled,
+    })) ?? [],
+    pixel,
+    changedSamples,
+    visiblePixels: changedSamples > 0,
+  };
+})()`));
 console.log(await evaluate(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("开始录制"))?.click(), "record clicked"`));
 await wait(3200);
 console.log("during record:", await evaluate(`document.querySelector(".record-dock")?.innerText`));

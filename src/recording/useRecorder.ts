@@ -30,6 +30,9 @@ type RecorderOptions = {
   body: string;
   headlineFont: string;
   bodyFont: string;
+  cameraScale: number;
+  cameraBorderWidth: number;
+  captureWhiteboard?: () => void;
 };
 
 export function useRecorder(options: RecorderOptions) {
@@ -82,6 +85,7 @@ export function useRecorder(options: RecorderOptions) {
   }, [move, options.cameraVideo]);
 
   const drawFrame = useCallback(() => {
+    options.captureWhiteboard?.();
     const canvas = options.outputCanvas.current;
     if (!canvas) return;
     const preset = PRESETS[options.aspectRatio];
@@ -96,12 +100,7 @@ export function useRecorder(options: RecorderOptions) {
 
     const board = options.whiteboardCanvas.current;
     if (board?.width) {
-      const maxW = canvas.width * 0.92;
-      const maxH = canvas.height * 0.9;
-      const scale = Math.min(maxW / board.width, maxH / board.height);
-      const width = board.width * scale;
-      const height = board.height * scale;
-      ctx.drawImage(board, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+      ctx.drawImage(board, 0, 0, canvas.width, canvas.height);
     }
 
     const titleSize = Math.round(canvas.width * 0.045);
@@ -115,25 +114,37 @@ export function useRecorder(options: RecorderOptions) {
     if (options.body) ctx.fillText(options.body, canvas.width * 0.06, canvas.height * 0.22, canvas.width * 0.72);
 
     const video = options.cameraVideo.current;
-    if (video && video.readyState >= 2) {
-      const diameter = Math.round(Math.min(canvas.width, canvas.height) * 0.2);
+    if (mediaStream) {
+      const diameter = Math.round(Math.min(canvas.width, canvas.height) * options.cameraScale);
       const x = canvas.width - diameter - canvas.width * 0.045;
       const y = canvas.height - diameter - canvas.height * 0.055;
       ctx.save();
       ctx.beginPath();
       ctx.arc(x + diameter / 2, y + diameter / 2, diameter / 2, 0, Math.PI * 2);
       ctx.clip();
-      ctx.translate(x + diameter, y);
-      ctx.scale(-1, 1);
-      ctx.drawImage(video, 0, 0, diameter, diameter);
+      if (video && video.readyState >= 2) {
+        ctx.translate(x + diameter, y);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, 0, 0, diameter, diameter);
+      } else {
+        ctx.fillStyle = "#242522";
+        ctx.fillRect(x, y, diameter, diameter);
+        ctx.fillStyle = "#ffffff";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.font = `700 ${Math.round(diameter * 0.15)}px sans-serif`;
+        ctx.fillText("CAM", x + diameter / 2, y + diameter / 2);
+      }
       ctx.restore();
       ctx.strokeStyle = options.background === "#171918" ? "#ffffff" : "#111111";
-      ctx.lineWidth = Math.max(4, diameter * 0.025);
-      ctx.beginPath();
-      ctx.arc(x + diameter / 2, y + diameter / 2, diameter / 2 - ctx.lineWidth / 2, 0, Math.PI * 2);
-      ctx.stroke();
+      if (options.cameraBorderWidth > 0) {
+        ctx.lineWidth = options.cameraBorderWidth;
+        ctx.beginPath();
+        ctx.arc(x + diameter / 2, y + diameter / 2, diameter / 2 - ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
     }
-  }, [options]);
+  }, [mediaStream, options]);
 
   useEffect(() => {
     drawFrame();
