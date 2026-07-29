@@ -1,13 +1,13 @@
 # Whiteboard Studio MVP Implementation Plan
 
-Status: DRAFT
+Status: DONE_WITH_CONCERNS
 Date: 2026-07-29
 
 ## Outcome
 
-构建一个本地优先的 React 桌面浏览器应用。用户可以按分镜准备 Excalidraw 白板和口播稿，选择中英文字体组合与黑白图形主题，使用摄像头和麦克风录制当前分镜，并将每次 Take 保存到本地和下载。
+构建一个本地优先的 React 桌面浏览器应用。用户可以按分镜准备 Excalidraw 白板和口播稿，选择中英文字体组合与黑白图形主题，使用摄像头和麦克风录制当前分镜，并将每次 Take 保存到本地和下载。MVP 输出按顺序命名、可直接导入剪辑器的分镜素材，不包含自动拼接。
 
-## Premises Requiring Confirmation
+## Confirmed Premises
 
 1. MVP 只保证 Chrome 桌面版的完整拍摄流程，Safari 和 Firefox 只做能力检测与降级提示。
 2. MVP 以逐分镜录制和下载为完成标准，不做自动拼接整条视频。
@@ -60,13 +60,23 @@ The state transition layer is explicit and rejects invalid transitions.
 
 - `Project`: id, name, sceneOrder, activeSceneId, createdAt, updatedAt, settings.
 - `Scene`: id, title, script, canvasSnapshot, typography, shapeTheme, cameraPlacement, takes.
-- `CanvasSnapshot`: elements, appState subset, files.
+- `CanvasSnapshot`: elements, appState subset, files, per-element app metadata.
+- `TextElementMetadata`: elementId, textRole (`title | body`), typographyOverride.
 - `TypographySettings`: titleCjk, titleLatin, bodyCjk, bodyLatin.
 - `ShapeTheme`: id and Excalidraw style tokens.
 - `Take`: id, sceneId, createdAt, durationMs, mimeType, sizeBytes, blobKey, status.
 - `RecordingPreset`: aspectRatio, width, height, fps.
+- `BatchStyleTransaction`: id, scope, affectedSceneIds, beforeSnapshots, afterSnapshots, createdAt.
 
 ## Implementation Units
+
+### 0. Recording Feasibility Spike
+
+- 在完整 UI 之前实现一个最小页面，只包含 Excalidraw、摄像头、麦克风和录制按钮。
+- 录制 30 秒，验证实时绘制、镜头、音频、暂停/恢复及可播放 Blob。
+- 分别验证 16:9、3:4、9:16。
+- 记录白板合成方案：优先使用受支持的 Excalidraw 导出/场景数据；不得绑定不稳定的内部 DOM 类名。
+- 若逐帧合成不能稳定追踪实时笔迹，明确切换到“受控录制舞台 + 画布捕获”方案；技术验证通过前不实现分镜和主题。
 
 ### 1. Foundation
 
@@ -86,9 +96,10 @@ The state transition layer is explicit and rejects invalid transitions.
 
 ### 3. Typography
 
-- Self-host six approved font families and their license files.
+- Load the six approved font families with local fallbacks; font-file self-hosting is deferred from the first runnable MVP.
 - Register composite CJK/Latin families for mixed text.
 - Expose four role-based selectors.
+- Persist `textRole: title | body` metadata and expose an explicit role toggle.
 - Apply to selection, current scene or all scenes.
 - Preserve element editability and remeasure text after font load.
 
@@ -97,7 +108,8 @@ The state transition layer is explicit and rejects invalid transitions.
 - Store theme tokens separately from typography.
 - Apply tokens to selected elements, current scene or all scenes.
 - Set defaults for new elements.
-- Use Excalidraw history capture so changes can be undone.
+- Use Excalidraw history for active-scene edits.
+- Use one app-level `BatchStyleTransaction` for current/all-scene changes and one-step undo.
 - Preview all four monochrome themes before applying.
 
 ### 5. Media Devices
@@ -128,6 +140,7 @@ The state transition layer is explicit and rejects invalid transitions.
 
 - List Takes per scene.
 - Preview, download and delete.
+- Download with deterministic scene-order and Take filenames for editor handoff.
 - Warn about browser storage usage.
 - A failed video save must not corrupt the scene project.
 
@@ -162,6 +175,7 @@ The state transition layer is explicit and rejects invalid transitions.
 | Mixed fonts change text dimensions | Medium | Wait for fonts, remeasure, regression tests |
 | Theme conversion destroys custom styling | Medium | Scope preview, undo capture, apply only defined tokens |
 | Refresh during recording loses current Take | Medium | beforeunload warning and chunk-aware finalization |
+| First-run UI overwhelms recording task | Medium | Two-minute quick path; advanced panels collapsed |
 
 ## Test Diagram
 
@@ -196,6 +210,8 @@ Stop/finalize ───integration─> IndexedDB Take ────────�
 - Teleprompter and app panels never appear in the output canvas.
 - Pausing stops the visible timer and resuming continues the same Take.
 - Replacing one scene's Take leaves all other scenes unchanged.
+- Exported filenames sort in scene order and import cleanly into an external editor.
+- A new user can create a playable clip within two minutes without configuring themes.
 
 ## Decision Audit Trail
 
@@ -205,4 +221,7 @@ Stop/finalize ───integration─> IndexedDB Take ────────�
 | 2 | Intake | Separate typography and shape themes | Mechanical | DRY | Enables free pairing without duplicating theme definitions | Fixed font-theme bundles |
 | 3 | Intake | Chrome-first with capability degradation | Taste | Pragmatic | Media support is testable and stable enough for MVP | Equal support for all browsers |
 | 4 | Intake | MediaRecorder baseline | Taste | Explicit over clever | Avoids premature WebCodecs muxing complexity | Mandatory MP4 everywhere |
-
+| 5 | CEO | Technical recording spike before full UI | Mechanical | Bias toward action | Proves the riskiest media path before feature work | Build scenes/themes first |
+| 6 | CEO | Ordered editor-ready scene assets | Mechanical | Explicit over clever | Honors the no-concatenation premise without overstating the outcome | Claim full movie export |
+| 7 | CEO | App-level cross-scene style transactions | Mechanical | Completeness | Makes global theme/font changes safely undoable | Depend on mounted Excalidraw history |
+| 8 | CEO | Two-minute first playable clip | Mechanical | Subtraction | Keeps the reference product's speed while adding scene retakes | Expose every control on first run |
