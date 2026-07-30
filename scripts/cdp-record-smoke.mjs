@@ -103,5 +103,10 @@ await wait(1100);
 console.log(await evaluate(`Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("完成 Take"))?.click(), "stop clicked"`));
 await wait(2600);
 console.log("take bar:", await evaluate(`document.querySelector(".takes-bar")?.innerText`));
+console.log("recordings modal:", await evaluate(`(() => ({
+  visible: Boolean(document.querySelector(".recordings-modal")),
+  hasVideo: Boolean(document.querySelector(".recordings-modal video")),
+  hasDownload: document.querySelector(".recordings-modal")?.textContent.includes("下载视频") ?? false,
+}))()`));
 console.log("exceptions:", exceptions.map((item) => item.exception?.description ?? item.text));
 socket.close();

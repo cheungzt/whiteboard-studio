@@ -18,6 +18,22 @@ function supportedMime() {
   return candidates.find((mime) => MediaRecorder.isTypeSupported(mime)) ?? "";
 }
 
+function drawMultilineText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  fontSize: number,
+  lineHeight: number,
+) {
+  const lines = text.split("\n");
+  lines.forEach((line, index) => {
+    ctx.fillText(line, x, y + index * fontSize * lineHeight, maxWidth);
+  });
+  return lines.length ? fontSize + (lines.length - 1) * fontSize * lineHeight : 0;
+}
+
 type RecorderOptions = {
   sceneId: string;
   aspectRatio: AspectRatio;
@@ -30,6 +46,9 @@ type RecorderOptions = {
   body: string;
   headlineFont: string;
   bodyFont: string;
+  titleLineHeight: number;
+  bodyLineHeight: number;
+  textBlockGap: number;
   cameraScale: number;
   cameraBorderWidth: number;
   captureWhiteboard?: () => void;
@@ -108,10 +127,34 @@ export function useRecorder(options: RecorderOptions) {
     ctx.fillStyle = options.ink;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
+    const textX = canvas.width * 0.06;
+    const titleY = canvas.height * 0.15;
+    const textWidth = canvas.width * 0.72;
     ctx.font = `700 ${titleSize}px ${options.headlineFont}`;
-    if (options.headline) ctx.fillText(options.headline, canvas.width * 0.06, canvas.height * 0.15, canvas.width * 0.72);
+    const titleHeight = options.headline
+      ? drawMultilineText(
+          ctx,
+          options.headline,
+          textX,
+          titleY,
+          textWidth,
+          titleSize,
+          options.titleLineHeight,
+        )
+      : 0;
+    const bodyY = titleY + titleHeight + canvas.height * options.textBlockGap / 100;
     ctx.font = `400 ${bodySize}px ${options.bodyFont}`;
-    if (options.body) ctx.fillText(options.body, canvas.width * 0.06, canvas.height * 0.22, canvas.width * 0.72);
+    if (options.body) {
+      drawMultilineText(
+        ctx,
+        options.body,
+        textX,
+        bodyY,
+        textWidth,
+        bodySize,
+        options.bodyLineHeight,
+      );
+    }
 
     const video = options.cameraVideo.current;
     if (mediaStream) {
@@ -149,6 +192,30 @@ export function useRecorder(options: RecorderOptions) {
   useEffect(() => {
     drawFrame();
   }, [drawFrame]);
+
+  useEffect(() => {
+    if (!document.fonts) return;
+    let cancelled = false;
+    const titleSample = options.headline || "标题 Title";
+    const bodySample = options.body || "正文 Body";
+
+    void Promise.allSettled([
+      document.fonts.load(`700 86px ${options.headlineFont}`, titleSample),
+      document.fonts.load(`400 42px ${options.bodyFont}`, bodySample),
+    ]).then(() => {
+      if (!cancelled) drawFrame();
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    drawFrame,
+    options.body,
+    options.bodyFont,
+    options.headline,
+    options.headlineFont,
+  ]);
 
   const startRenderLoop = useCallback(() => {
     const render = () => {

@@ -19,9 +19,13 @@ export const LATIN_FONTS: FontChoice[] = [
   { id: "oswald", name: "Oswald", language: "English", family: "'Oswald'" },
 ];
 
+const ALL_FONTS = [...CJK_FONTS, ...LATIN_FONTS];
+
+export const fontChoice = (id: FontId) =>
+  ALL_FONTS.find((font) => font.id === id);
+
 export const fontFamily = (id: FontId) =>
-  [...CJK_FONTS, ...LATIN_FONTS].find((font) => font.id === id)?.family ?? "sans-serif";
+  fontChoice(id)?.family ?? "sans-serif";
 
 export const compositeFamily = (cjk: FontId, latin: FontId) =>
   `${fontFamily(latin)}, ${fontFamily(cjk)}, sans-serif`;
-

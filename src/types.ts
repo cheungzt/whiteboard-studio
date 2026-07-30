@@ -25,6 +25,9 @@ export type Scene = {
   titleLatin: FontId;
   bodyCjk: FontId;
   bodyLatin: FontId;
+  titleLineHeight: number;
+  bodyLineHeight: number;
+  textBlockGap: number;
   snapshot?: CanvasSnapshot;
 };
 
@@ -48,4 +51,3 @@ export type RecordingStatus =
   | "finalizing"
   | "completed"
   | "error";
-

@@ -2,6 +2,12 @@ import { create } from "zustand";
 import { loadScenes, saveScenes } from "./db";
 import type { Scene } from "./types";
 
+const TYPOGRAPHY_DEFAULTS = {
+  titleLineHeight: 1.05,
+  bodyLineHeight: 1.35,
+  textBlockGap: 1.5,
+};
+
 const makeScene = (index: number): Scene => ({
   id: crypto.randomUUID(),
   title: `分镜 ${index}`,
@@ -13,6 +19,7 @@ const makeScene = (index: number): Scene => ({
   titleLatin: "oswald",
   bodyCjk: "lxgw-wenkai",
   bodyLatin: "architects",
+  ...TYPOGRAPHY_DEFAULTS,
 });
 
 type StudioState = {
@@ -41,7 +48,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   hydrated: false,
   hydrate: async () => {
     const scenes = await loadScenes();
-    if (scenes.length) set({ scenes, activeId: scenes[0].id, hydrated: true });
+    if (scenes.length) {
+      const normalized = scenes.map((scene) => ({ ...TYPOGRAPHY_DEFAULTS, ...scene }));
+      set({ scenes: normalized, activeId: normalized[0].id, hydrated: true });
+    }
     else {
       set({ hydrated: true });
       await saveScenes(get().scenes);
@@ -75,4 +85,3 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     scheduleSave(scenes);
   },
 }));
-

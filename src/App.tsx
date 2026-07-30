@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Excalidraw } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
-import { CJK_FONTS, LATIN_FONTS, compositeFamily } from "./fonts";
+import { CJK_FONTS, LATIN_FONTS, compositeFamily, fontChoice } from "./fonts";
 import { deleteTake, loadTakes, saveTake } from "./db";
 import { useStudioStore } from "./store";
 import { applyThemeToElements, getTheme, SHAPE_THEMES } from "./themes";
@@ -46,6 +46,7 @@ const WhiteboardCanvas = memo(
       key={sceneId}
       excalidrawAPI={onReady}
       initialData={initialData as any}
+      langCode="zh-CN"
       onChange={onChange}
       UIOptions={EXCALIDRAW_UI_OPTIONS}
       theme={colorTheme}
@@ -80,6 +81,9 @@ function FontChoiceGrid({
             className={value === font.id ? "active" : ""}
             onClick={() => onChange(font.id)}
             title={font.name}
+            aria-label={`${label}：${font.name}`}
+            aria-pressed={value === font.id}
+            data-font-id={font.id}
           >
             <b style={{ fontFamily: font.family }}>
               {font.language === "中文" ? "字体" : "Ag"}
@@ -154,6 +158,7 @@ function Inspector({
   const [textTarget, setTextTarget] = useState<"title" | "body">("title");
   const cjkValue = textTarget === "title" ? scene.titleCjk : scene.bodyCjk;
   const latinValue = textTarget === "title" ? scene.titleLatin : scene.bodyLatin;
+  const lineHeight = textTarget === "title" ? scene.titleLineHeight : scene.bodyLineHeight;
 
   return (
     <aside className="inspector">
@@ -193,11 +198,21 @@ function Inspector({
           <span className="section-label">成片叠字</span>
           <label className="field">
             <span>标题</span>
-            <input value={scene.headline} onChange={(event) => update({ headline: event.target.value })} />
+            <textarea
+              aria-label="成片标题"
+              className="short"
+              value={scene.headline}
+              onChange={(event) => update({ headline: event.target.value })}
+            />
           </label>
           <label className="field">
             <span>正文</span>
-            <textarea className="short" value={scene.body} onChange={(event) => update({ body: event.target.value })} />
+            <textarea
+              aria-label="成片正文"
+              className="short"
+              value={scene.body}
+              onChange={(event) => update({ body: event.target.value })}
+            />
           </label>
         </div>
       )}
@@ -208,8 +223,24 @@ function Inspector({
             <p>中英文字体独立选择，修改会立即反映到成片预览。</p>
           </div>
           <div className="target-switch">
-            <button className={textTarget === "title" ? "active" : ""} onClick={() => setTextTarget("title")}>标题</button>
-            <button className={textTarget === "body" ? "active" : ""} onClick={() => setTextTarget("body")}>正文</button>
+            <button
+              className={textTarget === "title" ? "active" : ""}
+              aria-pressed={textTarget === "title"}
+              onClick={() => setTextTarget("title")}
+            >
+              标题
+            </button>
+            <button
+              className={textTarget === "body" ? "active" : ""}
+              aria-pressed={textTarget === "body"}
+              onClick={() => setTextTarget("body")}
+            >
+              正文
+            </button>
+          </div>
+          <div className="font-selection-summary" aria-live="polite">
+            <span>{textTarget === "title" ? "标题字体" : "正文字体"}</span>
+            <strong>{fontChoice(cjkValue)?.name} + {fontChoice(latinValue)?.name}</strong>
           </div>
           <FontChoiceGrid
             label="中文字体"
@@ -223,6 +254,34 @@ function Inspector({
             choices={LATIN_FONTS}
             onChange={(value) => update(textTarget === "title" ? { titleLatin: value } : { bodyLatin: value })}
           />
+          <div className="spacing-controls">
+            <label>
+              <span>{textTarget === "title" ? "标题行距" : "正文行距"} <b>{lineHeight.toFixed(2)}×</b></span>
+              <input
+                aria-label={textTarget === "title" ? "标题行距" : "正文行距"}
+                type="range"
+                min={textTarget === "title" ? "0.9" : "1"}
+                max={textTarget === "title" ? "1.8" : "2.2"}
+                step="0.05"
+                value={lineHeight}
+                onChange={(event) => update(textTarget === "title"
+                  ? { titleLineHeight: Number(event.target.value) }
+                  : { bodyLineHeight: Number(event.target.value) })}
+              />
+            </label>
+            <label>
+              <span>标题与正文间距 <b>{scene.textBlockGap.toFixed(1)}%</b></span>
+              <input
+                aria-label="标题与正文间距"
+                type="range"
+                min="0"
+                max="12"
+                step="0.5"
+                value={scene.textBlockGap}
+                onChange={(event) => update({ textBlockGap: Number(event.target.value) })}
+              />
+            </label>
+          </div>
           <div className="type-preview">
             <span>当前搭配</span>
             <strong style={{ fontFamily: compositeFamily(cjkValue, latinValue) }}>
@@ -329,11 +388,98 @@ function TeleprompterWindow({ script, onClose }: { script: string; onClose: () =
   );
 }
 
+function RecordingsModal({
+  takes,
+  onClose,
+  onDownload,
+  onDelete,
+}: {
+  takes: Take[];
+  onClose: () => void;
+  onDownload: (take: Take, index: number) => void;
+  onDelete: (take: Take) => Promise<void>;
+}) {
+  const [selectedId, setSelectedId] = useState(() => takes[0]?.id ?? "");
+  const [previewUrl, setPreviewUrl] = useState("");
+  const selectedTake = takes.find((take) => take.id === selectedId) ?? takes[0];
+
+  useEffect(() => {
+    if (!selectedTake) {
+      setPreviewUrl("");
+      return;
+    }
+    const url = URL.createObjectURL(selectedTake.blob);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [selectedTake]);
+
+  useEffect(() => {
+    if (takes.length && !takes.some((take) => take.id === selectedId)) {
+      setSelectedId(takes[0].id);
+    }
+  }, [selectedId, takes]);
+
+  return (
+    <div className="recordings-modal-backdrop" role="presentation" onPointerDown={onClose}>
+      <section className="recordings-modal" role="dialog" aria-modal="true" aria-label="录制文件" onPointerDown={(event) => event.stopPropagation()}>
+        <header>
+          <div>
+            <span className="eyebrow">RECORDINGS</span>
+            <h2>录制文件</h2>
+          </div>
+          <button onClick={onClose} aria-label="关闭录制文件">×</button>
+        </header>
+        {selectedTake && previewUrl ? (
+          <div className="recordings-content">
+            <div className="recording-preview">
+              <video controls playsInline src={previewUrl} />
+              <div>
+                <strong>当前录制</strong>
+                <span>{formatTime(selectedTake.durationMs)} · {(selectedTake.sizeBytes / 1_048_576).toFixed(1)} MB</span>
+                <button className="download-recording" onClick={() => onDownload(selectedTake, takes.indexOf(selectedTake))}>
+                  下载视频
+                </button>
+              </div>
+            </div>
+            <div className="recording-file-list">
+              {takes.map((take, index) => (
+                <article
+                  key={take.id}
+                  className={take.id === selectedTake.id ? "active" : ""}
+                >
+                  <button className="recording-file-select" onClick={() => setSelectedId(take.id)}>
+                    <span>
+                      <strong>录制 {takes.length - index}</strong>
+                      <small>{formatTime(take.durationMs)} · {(take.sizeBytes / 1_048_576).toFixed(1)} MB</small>
+                    </span>
+                  </button>
+                  <button
+                    className="recording-file-delete"
+                    onClick={() => void onDelete(take)}
+                  >
+                    删除
+                  </button>
+                </article>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="recordings-empty">
+            <strong>还没有录制文件</strong>
+            <span>开启摄像头与麦克风，完成一次录制后会自动出现在这里。</span>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export default function App() {
   const { scenes, activeId, hydrate, updateScene } = useStudioStore();
   const scene = scenes.find((item) => item.id === activeId) ?? scenes[0];
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [takes, setTakes] = useState<Take[]>([]);
+  const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [notice, setNotice] = useState("");
   const [excalidrawApi, setExcalidrawApi] = useState<any>(null);
   const [captureGuideVisible, setCaptureGuideVisible] = useState(false);
@@ -408,6 +554,9 @@ export default function App() {
     body: scene.body,
     headlineFont: titleFont,
     bodyFont,
+    titleLineHeight: scene.titleLineHeight ?? 1.05,
+    bodyLineHeight: scene.bodyLineHeight ?? 1.35,
+    textBlockGap: scene.textBlockGap ?? 1.5,
     captureWhiteboard: captureVisibleBoard,
     cameraScale: cameraScale / 100,
     cameraBorderWidth,
@@ -615,7 +764,8 @@ export default function App() {
       await saveTake(take);
       setTakes(await loadTakes(scene.id));
       recorder.markSaved();
-      setNotice("Take 已保存在当前浏览器，也可以立即下载。");
+      setRecordingsOpen(true);
+      setNotice("录制已保存，可在「录制文件」中播放或下载。");
     } catch {
       const url = URL.createObjectURL(take.blob);
       const anchor = document.createElement("a");
@@ -638,6 +788,11 @@ export default function App() {
     anchor.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+
+  const removeTake = useCallback(async (take: Take) => {
+    await deleteTake(take.id);
+    setTakes(await loadTakes(scene.id));
+  }, [scene.id]);
 
   const requestDevices = useCallback(() => {
     setCaptureGuideVisible(true);
@@ -700,6 +855,9 @@ export default function App() {
           <div className="brand"><span className="brand-mark">W</span><strong>Whiteboard Studio</strong><em>LOCAL</em></div>
           <div className="save-state"><span /> 已自动保存到本地</div>
           <div className="top-controls">
+            <button className={`top-action recordings-action ${recordingsOpen ? "active" : ""}`} onClick={() => setRecordingsOpen(true)}>
+              ▶ 录制文件 {takes.length > 0 && <b>{takes.length}</b>}
+            </button>
             <button className={`top-action ${captureGuideVisible ? "active" : ""}`} onClick={() => setCaptureGuideVisible((value) => !value)}>
               ▣ 录制范围
             </button>
@@ -836,18 +994,26 @@ export default function App() {
           />
         </div>
         <section className="takes-bar">
-          <div><span className="eyebrow">TAKES</span><strong>{scene.title}</strong></div>
+          <div><span className="eyebrow">RECORDINGS</span><strong>录制文件</strong><button className="open-recordings" onClick={() => setRecordingsOpen(true)}>打开文件面板</button></div>
           <div className="take-list">
             {takes.length === 0 ? <span className="empty-takes">完成一次录制后，Take 会出现在这里</span> : takes.map((take, index) => (
               <article className="take" key={take.id}>
                 <div><strong>Take {takes.length - index}</strong><small>{formatTime(take.durationMs)} · {(take.sizeBytes / 1_048_576).toFixed(1)} MB</small></div>
                 <button onClick={() => downloadTake(take, index)}>下载</button>
-                <button className="danger" onClick={async () => { await deleteTake(take.id); setTakes(await loadTakes(scene.id)); }}>删除</button>
+                <button className="danger" onClick={() => void removeTake(take)}>删除</button>
               </article>
             ))}
           </div>
         </section>
         {teleprompterOpen && <TeleprompterWindow script={scene.script} onClose={() => setTeleprompterOpen(false)} />}
+        {recordingsOpen && (
+          <RecordingsModal
+            takes={takes}
+            onClose={() => setRecordingsOpen(false)}
+            onDownload={downloadTake}
+            onDelete={removeTake}
+          />
+        )}
       </main>
     </>
   );
