@@ -44,22 +44,46 @@ const result = await send("Runtime.evaluate", {
       "Architects Daughter",
       "Permanent Marker",
       "Oswald",
+      "Excalifont",
+      "Nunito",
+      "Comic Shanns",
+      "Lilita One",
     ];
     await document.fonts.ready;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
     const sample = "字体切换 ABC 123";
+    const cjkSample = "字体切换测试";
+    const glyphHash = (family) => {
+      const glyphCanvas = document.createElement("canvas");
+      glyphCanvas.width = 420;
+      glyphCanvas.height = 80;
+      const glyphContext = glyphCanvas.getContext("2d");
+      glyphContext.font = \`32px "\${family}", monospace\`;
+      glyphContext.fillText(cjkSample, 4, 48);
+      const pixels = glyphContext.getImageData(0, 0, glyphCanvas.width, glyphCanvas.height).data;
+      let hash = 2166136261;
+      for (let index = 0; index < pixels.length; index += 1) {
+        hash ^= pixels[index];
+        hash = Math.imul(hash, 16777619);
+      }
+      return (hash >>> 0).toString(16);
+    };
     return JSON.stringify({
       status: document.fonts.status,
       fonts: await Promise.all(families.map(async (family) => {
         try {
           const loaded = await document.fonts.load(\`32px "\${family}"\`, sample);
           ctx.font = \`32px "\${family}", monospace\`;
+          const width = Number(ctx.measureText(sample).width.toFixed(2));
+          const cjkWidth = Number(ctx.measureText(cjkSample).width.toFixed(2));
           return {
             family,
             check: document.fonts.check(\`32px "\${family}"\`, sample),
             loaded: loaded.length,
-            width: Number(ctx.measureText(sample).width.toFixed(2)),
+            width,
+            cjkWidth,
+            cjkHash: glyphHash(family),
           };
         } catch (error) {
           return {
@@ -80,5 +104,20 @@ if (result.result.exceptionDetails) {
   throw new Error(result.result.exceptionDetails.exception?.description ?? "Font inspection failed");
 }
 
-console.log(result.result.result.value);
+const report = JSON.parse(result.result.result.value);
+const whiteboardFamilies = ["Excalifont", "Nunito", "Comic Shanns", "Lilita One"];
+const whiteboardFonts = report.fonts.filter((font) => whiteboardFamilies.includes(font.family));
+const byFamily = Object.fromEntries(report.fonts.map((font) => [font.family, font]));
+const matches = (left, right) =>
+  byFamily[left].cjkHash === byFamily[right].cjkHash;
+
+console.log(JSON.stringify(report));
+if (
+  whiteboardFonts.some((font) => !font.check || font.loaded < 1) ||
+  !matches("Nunito", "LXGW Marker Gothic") ||
+  !matches("Comic Shanns", "Smiley Sans") ||
+  !matches("Lilita One", "LXGW WenKai")
+) {
+  throw new Error(`Whiteboard CJK font aliases did not load distinctly: ${JSON.stringify(whiteboardFonts)}`);
+}
 socket.close();

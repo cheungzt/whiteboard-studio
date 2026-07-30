@@ -1,12 +1,16 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Excalidraw } from "@excalidraw/excalidraw";
+import {
+  Excalidraw,
+  viewportCoordsToSceneCoords,
+} from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
 import { CJK_FONTS, LATIN_FONTS, compositeFamily, fontChoice } from "./fonts";
-import { deleteTake, loadTakes, saveTake } from "./db";
+import { deleteTake, loadLocalMedia, loadTakes, saveLocalVideo, saveTake } from "./db";
 import { useStudioStore } from "./store";
 import { applyThemeToElements, getTheme, SHAPE_THEMES } from "./themes";
 import type { AspectRatio, FontId, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
+import { describeEmbed, getLocalVideoId, makeLocalVideoLink, validateEmbedLink } from "./embeds";
 
 const formatTime = (ms: number) => {
   const total = Math.floor(ms / 1000);
@@ -35,12 +39,14 @@ const WhiteboardCanvas = memo(
     colorTheme,
     onReady,
     onChange,
+    renderEmbeddable,
   }: {
     sceneId: string;
     initialData?: Scene["snapshot"];
     colorTheme: "light" | "dark";
     onReady: (api: any) => void;
     onChange: (elements: readonly any[], appState: any, files: any) => void;
+    renderEmbeddable: (element: any) => JSX.Element | null;
   }) => (
     <Excalidraw
       key={sceneId}
@@ -48,17 +54,106 @@ const WhiteboardCanvas = memo(
       initialData={initialData as any}
       langCode="zh-CN"
       onChange={onChange}
+      validateEmbeddable={validateEmbedLink}
+      renderEmbeddable={renderEmbeddable}
       UIOptions={EXCALIDRAW_UI_OPTIONS}
       theme={colorTheme}
     />
   ),
   (previous, next) =>
     previous.sceneId === next.sceneId &&
-    previous.colorTheme === next.colorTheme,
+    previous.colorTheme === next.colorTheme &&
+    previous.renderEmbeddable === next.renderEmbeddable,
 );
 
 type InspectorMode = "content" | "text" | "shapes";
 type LockedViewport = { scrollX: number; scrollY: number; zoom: any };
+type SelectedEmbed = { id: string; link: string };
+
+const makeEmbeddableElement = (x: number, y: number, link: string) => ({
+  id: crypto.randomUUID(),
+  type: "embeddable" as const,
+  x,
+  y,
+  width: 640,
+  height: 360,
+  angle: 0,
+  strokeColor: "transparent",
+  backgroundColor: "transparent",
+  fillStyle: "solid" as const,
+  strokeWidth: 1,
+  strokeStyle: "solid" as const,
+  roughness: 0,
+  opacity: 100,
+  groupIds: [],
+  frameId: null,
+  index: null,
+  roundness: null,
+  seed: Math.floor(Math.random() * 2_147_483_647),
+  version: 1,
+  versionNonce: Math.floor(Math.random() * 2_147_483_647),
+  isDeleted: false,
+  boundElements: null,
+  updated: Date.now(),
+  link,
+  locked: false,
+});
+
+function LocalVideoEmbed({ mediaId }: { mediaId: string }) {
+  const [source, setSource] = useState("");
+  const [name, setName] = useState("本地视频");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let objectUrl = "";
+    let cancelled = false;
+    void loadLocalMedia(mediaId).then((media) => {
+      if (cancelled) return;
+      if (!media) {
+        setError("找不到本地视频，请重新上传");
+        return;
+      }
+      objectUrl = URL.createObjectURL(media.blob);
+      setName(media.name);
+      setSource(objectUrl);
+    }).catch(() => setError("本地视频读取失败"));
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [mediaId]);
+
+  if (error) return <div className="embed-error">{error}</div>;
+  if (!source) return <div className="embed-loading">正在读取本地视频…</div>;
+  return <video className="local-video-embed" controls playsInline preload="metadata" src={source} aria-label={name} />;
+}
+
+function RemoteEmbed({ source, label }: { source: string; label: string }) {
+  const [loaded, setLoaded] = useState(false);
+  if (!loaded) {
+    return (
+      <div className="remote-embed-placeholder">
+        <strong>{label}</strong>
+        <span>按需加载，不会拖慢白板启动</span>
+        <button type="button" onClick={() => setLoaded(true)}>点击加载</button>
+        <a href={source} target="_blank" rel="noreferrer">新窗口打开</a>
+      </div>
+    );
+  }
+  return (
+    <div className="remote-embed-frame">
+      <iframe
+        src={source}
+        title={label}
+        loading="lazy"
+        referrerPolicy="no-referrer-when-downgrade"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+        allowFullScreen
+      />
+      <a href={source} target="_blank" rel="noreferrer">网页拒绝显示？新窗口打开</a>
+    </div>
+  );
+}
 
 function FontChoiceGrid({
   label,
@@ -147,6 +242,10 @@ function Inspector({
   update,
   applyTheme,
   selectionLabel,
+  selectedEmbed,
+  onInsertEmbed,
+  onUpdateEmbed,
+  onUploadVideo,
 }: {
   scene: Scene;
   mode: InspectorMode;
@@ -154,11 +253,23 @@ function Inspector({
   update: (patch: Partial<Scene>) => void;
   applyTheme: (themeId: Scene["theme"]) => void;
   selectionLabel: string;
+  selectedEmbed: SelectedEmbed | null;
+  onInsertEmbed: (link: string) => void;
+  onUpdateEmbed: (id: string, link: string) => void;
+  onUploadVideo: (file: File) => void;
 }) {
   const [textTarget, setTextTarget] = useState<"title" | "body">("title");
+  const [embedDraft, setEmbedDraft] = useState("");
+  const [newEmbedUrl, setNewEmbedUrl] = useState("");
+  const videoInput = useRef<HTMLInputElement>(null);
   const cjkValue = textTarget === "title" ? scene.titleCjk : scene.bodyCjk;
   const latinValue = textTarget === "title" ? scene.titleLatin : scene.bodyLatin;
   const lineHeight = textTarget === "title" ? scene.titleLineHeight : scene.bodyLineHeight;
+  const selectedLocalVideoId = getLocalVideoId(selectedEmbed?.link);
+
+  useEffect(() => {
+    setEmbedDraft(selectedEmbed?.link ?? "");
+  }, [selectedEmbed?.id, selectedEmbed?.link]);
 
   return (
     <aside className="inspector">
@@ -181,6 +292,63 @@ function Inspector({
       </div>
       {mode === "content" && (
         <div className="panel-section scroll">
+          <div className="section-intro">
+            <span className="section-label">网页与视频</span>
+            <p>插入远程链接，或上传本地视频。白板只在你点击后加载远程内容。</p>
+          </div>
+          <div className="media-tools">
+            <button type="button" onClick={() => videoInput.current?.click()}>上传本地视频</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                onInsertEmbed(newEmbedUrl);
+                setNewEmbedUrl("");
+              }}
+              disabled={!newEmbedUrl.trim()}
+            >
+              插入链接
+            </button>
+            <input
+              aria-label="网页或视频链接"
+              placeholder="https://…"
+              value={newEmbedUrl}
+              onChange={(event) => setNewEmbedUrl(event.target.value)}
+              style={{ gridColumn: "1 / -1" }}
+            />
+            <input
+              ref={videoInput}
+              type="file"
+              accept="video/mp4,video/webm,video/quicktime,video/x-m4v"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) onUploadVideo(file);
+                event.target.value = "";
+              }}
+            />
+            <p className="media-help">本地视频可进入录制画面；外部网页和在线视频受网站安全限制，只能在白板中交互。</p>
+          </div>
+          {selectedEmbed && (
+            <div className="embed-editor">
+              <label>{selectedLocalVideoId ? "已选本地视频" : "修改已选嵌入链接"}</label>
+              {selectedLocalVideoId ? (
+                <small>本地视频已保存在浏览器中。需要更换时，删除当前对象并重新上传。</small>
+              ) : (
+                <>
+                  <input
+                    aria-label="修改嵌入链接"
+                    value={embedDraft}
+                    onChange={(event) => setEmbedDraft(event.target.value)}
+                  />
+                  <button type="button" onClick={() => onUpdateEmbed(selectedEmbed.id, embedDraft)}>
+                    应用修改
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+          <div className="divider" />
           <label className="field">
             <span>分镜名称</span>
             <input value={scene.title} onChange={(event) => update({ title: event.target.value })} />
@@ -218,9 +386,14 @@ function Inspector({
       )}
       {mode === "text" && (
         <div className="panel-section scroll">
+          <div className="section-intro whiteboard-font-guide">
+            <span className="section-label">白板文字</span>
+            <p>先选中文字，再用顶部字体切换：A 霞鹜漫黑、&lt;/&gt; 得意黑、粗 A 霞鹜文楷；✎ 保留手绘体。</p>
+          </div>
+          <div className="divider" />
           <div className="section-intro">
             <span className="section-label">成片文字</span>
-            <p>中英文字体独立选择，修改会立即反映到成片预览。</p>
+            <p>下面的标题与正文卡片只控制录制画面中的成片叠字。</p>
           </div>
           <div className="target-switch">
             <button
@@ -491,6 +664,7 @@ export default function App() {
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("content");
   const [selectionLabel, setSelectionLabel] = useState("当前分镜");
+  const [selectedEmbed, setSelectedEmbed] = useState<SelectedEmbed | null>(null);
   const whiteboardCanvas = useRef<HTMLCanvasElement>(document.createElement("canvas"));
   const outputCanvas = useRef<HTMLCanvasElement>(null);
   const cameraVideo = useRef<HTMLVideoElement>(null);
@@ -540,6 +714,36 @@ export default function App() {
     if (!context) return;
     context.clearRect(0, 0, width, height);
     context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
+
+    document.querySelectorAll<HTMLVideoElement>(".local-video-embed").forEach((video) => {
+      if (video.readyState < 2) return;
+      const rect = video.getBoundingClientRect();
+      const left = Math.max(rect.left, guideRect.left);
+      const top = Math.max(rect.top, guideRect.top);
+      const right = Math.min(rect.right, guideRect.right);
+      const bottom = Math.min(rect.bottom, guideRect.bottom);
+      if (right <= left || bottom <= top) return;
+
+      const sourceX = (left - rect.left) / rect.width * video.videoWidth;
+      const sourceY = (top - rect.top) / rect.height * video.videoHeight;
+      const sourceWidth = (right - left) / rect.width * video.videoWidth;
+      const sourceHeight = (bottom - top) / rect.height * video.videoHeight;
+      const targetX = (left - guideRect.left) / guideRect.width * width;
+      const targetY = (top - guideRect.top) / guideRect.height * height;
+      const targetWidth = (right - left) / guideRect.width * width;
+      const targetHeight = (bottom - top) / guideRect.height * height;
+      context.drawImage(
+        video,
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        targetX,
+        targetY,
+        targetWidth,
+        targetHeight,
+      );
+    });
   }, []);
 
   const recorder = useRecorder({
@@ -642,10 +846,19 @@ export default function App() {
         (id) => appState.selectedElementIds[id],
       );
       const selectedElements = elements.filter((element) => selectedIds.includes(element.id));
+      const embed = selectedElements.find((element) => element.type === "embeddable" && element.link);
+      setSelectedEmbed((current) => {
+        if (!embed) return current === null ? current : null;
+        if (current && current.id === embed.id && current.link === embed.link) return current;
+        return { id: embed.id, link: embed.link };
+      });
       const signal = `${appState.activeTool?.type ?? "selection"}:${selectedIds.sort().join(",")}`;
       if (signal !== inspectorSignal.current) {
         inspectorSignal.current = signal;
-        if (appState.activeTool?.type === "text" || selectedElements.some((element) => element.type === "text")) {
+        if (embed) {
+          setInspectorMode("content");
+          setSelectionLabel("已选嵌入内容");
+        } else if (appState.activeTool?.type === "text" || selectedElements.some((element) => element.type === "text")) {
           setInspectorMode("text");
           setSelectionLabel(selectedElements.length ? `已选 ${selectedElements.length} 个文字对象` : "文字工具");
         } else if (selectedElements.length) {
@@ -688,6 +901,81 @@ export default function App() {
   const handleExcalidrawReady = useCallback((api: any) => {
     excalidrawApiRef.current = api;
     setExcalidrawApi(api);
+  }, []);
+
+  const renderEmbeddable = useCallback((element: any) => {
+    const descriptor = describeEmbed(element.link);
+    if (!descriptor) return <div className="embed-error">链接格式无效</div>;
+    if (descriptor.kind === "local-video") {
+      return <LocalVideoEmbed mediaId={descriptor.source} />;
+    }
+    return <RemoteEmbed source={descriptor.source} label={descriptor.label} />;
+  }, []);
+
+  const insertEmbed = useCallback((rawLink: string) => {
+    const link = rawLink.trim();
+    const descriptor = describeEmbed(link);
+    const api = excalidrawApiRef.current;
+    if (!descriptor || !api) {
+      setNotice(descriptor ? "白板还没有准备好，请稍后再试。" : "请输入有效的 http/https 网页或视频链接。");
+      return;
+    }
+    const appState = api.getAppState();
+    const center = viewportCoordsToSceneCoords({
+      clientX: appState.offsetLeft + appState.width / 2,
+      clientY: appState.offsetTop + appState.height / 2,
+    }, appState);
+    const element = makeEmbeddableElement(center.x - 320, center.y - 180, link);
+    api.updateScene({
+      elements: [...api.getSceneElements(), element],
+      appState: { selectedElementIds: { [element.id]: true } },
+      captureUpdate: "IMMEDIATELY",
+    });
+    setSelectedEmbed({ id: element.id, link });
+    setInspectorMode("content");
+    setSelectionLabel(descriptor.kind === "local-video" ? "已选本地视频" : "已选嵌入内容");
+    setNotice(descriptor.kind === "local-video"
+      ? "本地视频已放到白板中央，双击后可播放。"
+      : "链接已放到白板中央，双击进入后点击加载。");
+  }, []);
+
+  const uploadLocalVideo = useCallback(async (file: File) => {
+    if (!file.type.startsWith("video/")) {
+      setNotice("请选择 MP4、WebM 或 MOV 视频文件。");
+      return;
+    }
+    if (file.size > 500 * 1024 * 1024) {
+      setNotice("单个本地视频暂时限制为 500 MB。");
+      return;
+    }
+    try {
+      const media = await saveLocalVideo(file);
+      insertEmbed(makeLocalVideoLink(media.id));
+    } catch {
+      setNotice("本地视频保存失败，可能是浏览器存储空间不足。");
+    }
+  }, [insertEmbed]);
+
+  const updateEmbedLink = useCallback((id: string, rawLink: string) => {
+    const link = rawLink.trim();
+    if (!validateEmbedLink(link)) {
+      setNotice("链接无效，仅支持 http/https 网页或视频地址。");
+      return;
+    }
+    const api = excalidrawApiRef.current;
+    if (!api) return;
+    const elements = api.getSceneElements().map((element: any) => element.id === id
+      ? {
+          ...element,
+          link,
+          version: element.version + 1,
+          versionNonce: Math.floor(Math.random() * 2_147_483_647),
+          updated: Date.now(),
+        }
+      : element);
+    api.updateScene({ elements, captureUpdate: "IMMEDIATELY" });
+    setSelectedEmbed({ id, link });
+    setNotice("嵌入链接已更新。");
   }, []);
 
   const lockCaptureViewport = useCallback(() => {
@@ -814,7 +1102,12 @@ export default function App() {
       const selectedElements = excalidrawApi
         .getSceneElements()
         .filter((element: any) => selectedIds[element.id]);
-      if (appState.activeTool?.type === "text" || selectedElements.some((element: any) => element.type === "text")) {
+      const embed = selectedElements.find((element: any) => element.type === "embeddable" && element.link);
+      if (embed) {
+        setInspectorMode("content");
+        setSelectedEmbed({ id: embed.id, link: embed.link });
+        setSelectionLabel("已选嵌入内容");
+      } else if (appState.activeTool?.type === "text" || selectedElements.some((element: any) => element.type === "text")) {
         setInspectorMode("text");
         setSelectionLabel(selectedElements.length ? `已选 ${selectedElements.length} 个文字对象` : "文字工具");
       } else if (selectedElements.length) {
@@ -880,6 +1173,7 @@ export default function App() {
                 initialData={scene.snapshot}
                 onReady={handleExcalidrawReady}
                 onChange={exportBoard}
+                renderEmbeddable={renderEmbeddable}
                 colorTheme={scene.theme === "chalk" ? "dark" : "light"}
               />
             </div>
@@ -991,6 +1285,10 @@ export default function App() {
             update={(patch) => updateScene(scene.id, patch)}
             applyTheme={applyCurrentTheme}
             selectionLabel={selectionLabel}
+            selectedEmbed={selectedEmbed}
+            onInsertEmbed={insertEmbed}
+            onUpdateEmbed={updateEmbedLink}
+            onUploadVideo={(file) => void uploadLocalVideo(file)}
           />
         </div>
         <section className="takes-bar">

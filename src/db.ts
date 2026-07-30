@@ -3,16 +3,30 @@ import type { Scene, Take } from "./types";
 
 type SceneRow = Scene & { projectId: string; order: number; updatedAt: number };
 type TakeRow = Omit<Take, "blob"> & { blob: Blob };
+export type LocalMedia = {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: number;
+  blob: Blob;
+};
 
 class StudioDatabase extends Dexie {
   scenes!: EntityTable<SceneRow, "id">;
   takes!: EntityTable<TakeRow, "id">;
+  media!: EntityTable<LocalMedia, "id">;
 
   constructor() {
     super("whiteboard-studio");
     this.version(1).stores({
       scenes: "id, projectId, order, updatedAt",
       takes: "id, sceneId, createdAt",
+    });
+    this.version(2).stores({
+      scenes: "id, projectId, order, updatedAt",
+      takes: "id, sceneId, createdAt",
+      media: "id, createdAt",
     });
   }
 }
@@ -42,3 +56,17 @@ export const saveTake = (take: Take) => db.takes.put(take);
 export const loadTakes = (sceneId: string) => db.takes.where("sceneId").equals(sceneId).reverse().sortBy("createdAt");
 export const deleteTake = (id: string) => db.takes.delete(id);
 
+export async function saveLocalVideo(file: File) {
+  const media: LocalMedia = {
+    id: crypto.randomUUID(),
+    name: file.name,
+    mimeType: file.type || "video/mp4",
+    sizeBytes: file.size,
+    createdAt: Date.now(),
+    blob: file,
+  };
+  await db.media.put(media);
+  return media;
+}
+
+export const loadLocalMedia = (id: string) => db.media.get(id);
