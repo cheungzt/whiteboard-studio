@@ -14,8 +14,16 @@ export type CanvasSnapshot = {
   files: Record<string, unknown>;
 };
 
+export type Project = {
+  id: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
 export type Scene = {
   id: string;
+  projectId: string;
   title: string;
   script: string;
   headline: string;

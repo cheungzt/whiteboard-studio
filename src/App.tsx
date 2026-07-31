@@ -1,6 +1,9 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Excalidraw,
+  FONT_FAMILY,
+  newElementWith,
   viewportCoordsToSceneCoords,
 } from "@excalidraw/excalidraw";
 import "@excalidraw/excalidraw/index.css";
@@ -8,7 +11,7 @@ import { CJK_FONTS, LATIN_FONTS, compositeFamily, fontChoice } from "./fonts";
 import { deleteTake, loadLocalMedia, loadTakes, saveLocalVideo, saveTake } from "./db";
 import { useStudioStore } from "./store";
 import { applyThemeToElements, getTheme, SHAPE_THEMES } from "./themes";
-import type { AspectRatio, FontId, Scene, Take } from "./types";
+import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
 import { describeEmbed, getLocalVideoId, makeLocalVideoLink, validateEmbedLink } from "./embeds";
 
@@ -31,6 +34,51 @@ const DEFAULT_CAPTURE_SIZES: Record<AspectRatio, number> = {
   "3:4": 80,
   "9:16": 80,
 };
+
+const WHITEBOARD_FONT_OPTIONS = [
+  {
+    id: "wenkai",
+    name: "霞鹜文楷",
+    language: "中文",
+    family: FONT_FAMILY["Lilita One"],
+    previewFamily: "LXGW WenKai",
+  },
+  {
+    id: "marker",
+    name: "霞鹜漫黑",
+    language: "中文",
+    family: FONT_FAMILY.Nunito,
+    previewFamily: "LXGW Marker Gothic",
+  },
+  {
+    id: "smiley",
+    name: "得意黑",
+    language: "中文",
+    family: FONT_FAMILY["Comic Shanns"],
+    previewFamily: "Smiley Sans",
+  },
+  {
+    id: "architects",
+    name: "Architects Daughter",
+    language: "English",
+    family: FONT_FAMILY.Virgil,
+    previewFamily: "Architects Daughter",
+  },
+  {
+    id: "permanent-marker",
+    name: "Permanent Marker",
+    language: "English",
+    family: FONT_FAMILY.Cascadia,
+    previewFamily: "Permanent Marker",
+  },
+  {
+    id: "oswald",
+    name: "Oswald",
+    language: "English",
+    family: FONT_FAMILY.Helvetica,
+    previewFamily: "Oswald",
+  },
+] as const;
 
 const WhiteboardCanvas = memo(
   ({
@@ -125,7 +173,19 @@ function LocalVideoEmbed({ mediaId }: { mediaId: string }) {
 
   if (error) return <div className="embed-error">{error}</div>;
   if (!source) return <div className="embed-loading">正在读取本地视频…</div>;
-  return <video className="local-video-embed" controls playsInline preload="metadata" src={source} aria-label={name} />;
+  return (
+    <video
+      className="local-video-embed"
+      data-media-id={mediaId}
+      controls
+      playsInline
+      preload="auto"
+      src={source}
+      aria-label={name}
+      onLoadedMetadata={() => setError("")}
+      onError={() => setError("浏览器无法播放这个视频编码。请使用 H.264/AAC 的 MP4 或 WebM。")}
+    />
+  );
 }
 
 function RemoteEmbed({ source, label }: { source: string; label: string }) {
@@ -192,23 +252,80 @@ function FontChoiceGrid({
 }
 
 function SceneSidebar({
+  projects,
+  activeProjectId,
   scenes,
   activeId,
   locked,
 }: {
+  projects: Project[];
+  activeProjectId: string;
   scenes: Scene[];
   activeId: string;
   locked: boolean;
 }) {
-  const { addScene, removeScene, setActive, reorderScene } = useStudioStore();
+  const {
+    addProject,
+    removeProject,
+    renameProject,
+    setActiveProject,
+    addScene,
+    removeScene,
+    setActive,
+    reorderScene,
+  } = useStudioStore();
+  const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0];
   return (
     <aside className="scene-sidebar">
       <div className="panel-heading">
         <div>
-          <span className="eyebrow">PROJECT</span>
-          <h2>我的讲解</h2>
+          <span className="eyebrow">PROJECTS</span>
+          <h2>项目</h2>
         </div>
-        <button className="icon-button" onClick={addScene} disabled={locked} aria-label="新增分镜">＋</button>
+        <button className="icon-button" onClick={addProject} disabled={locked} aria-label="新增项目">＋</button>
+      </div>
+      <div className="project-list" aria-label="项目列表">
+        {projects.map((project) => {
+          const count = useStudioStore.getState().scenes.filter((scene) => scene.projectId === project.id).length;
+          return (
+            <div className="project-row" key={project.id}>
+              <button
+                className={`project-card ${project.id === activeProjectId ? "active" : ""}`}
+                onClick={() => !locked && setActiveProject(project.id)}
+              >
+                <span className="project-folder">▰</span>
+                <span><strong>{project.name}</strong><small>{count} 个分镜</small></span>
+              </button>
+              <button
+                type="button"
+                className="project-delete"
+                aria-label={`删除项目：${project.name}`}
+                title="删除项目及其中全部分镜"
+                disabled={locked}
+                onClick={() => {
+                  if (window.confirm(`确定删除项目「${project.name}」及其中 ${count} 个分镜吗？此操作无法撤销。`)) {
+                    removeProject(project.id);
+                  }
+                }}
+              >
+                🗑
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      <label className="project-name-field">
+        <span>当前项目</span>
+        <input
+          aria-label="项目名称"
+          value={activeProject?.name ?? ""}
+          disabled={locked}
+          onChange={(event) => activeProject && renameProject(activeProject.id, event.target.value)}
+        />
+      </label>
+      <div className="sidebar-section-heading">
+        <span className="eyebrow">SCENES</span>
+        <strong>分镜</strong>
       </div>
       <div className="scene-list">
         {scenes.map((scene, index) => (
@@ -223,9 +340,19 @@ function SceneSidebar({
               <small>{scene.script || "还没有口播稿"}</small>
             </span>
             <span className="scene-actions">
-              <span onClick={(event) => { event.stopPropagation(); reorderScene(scene.id, -1); }}>↑</span>
-              <span onClick={(event) => { event.stopPropagation(); reorderScene(scene.id, 1); }}>↓</span>
-              <span onClick={(event) => { event.stopPropagation(); removeScene(scene.id); }}>×</span>
+              <span role="button" aria-label="分镜上移" title="上移" onClick={(event) => { event.stopPropagation(); reorderScene(scene.id, -1); }}>↑</span>
+              <span role="button" aria-label="分镜下移" title="下移" onClick={(event) => { event.stopPropagation(); reorderScene(scene.id, 1); }}>↓</span>
+              <span
+                role="button"
+                aria-label={`删除分镜：${scene.title}`}
+                title={scenes.length === 1 ? "每个项目至少保留一个分镜" : "删除分镜"}
+                className={`scene-delete ${scenes.length === 1 ? "disabled" : ""}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (scenes.length === 1) return;
+                  if (window.confirm(`确定删除分镜「${scene.title}」吗？此操作无法撤销。`)) removeScene(scene.id);
+                }}
+              >🗑</span>
             </span>
           </button>
         ))}
@@ -246,6 +373,7 @@ function Inspector({
   onInsertEmbed,
   onUpdateEmbed,
   onUploadVideo,
+  onControlVideo,
 }: {
   scene: Scene;
   mode: InspectorMode;
@@ -257,6 +385,7 @@ function Inspector({
   onInsertEmbed: (link: string) => void;
   onUpdateEmbed: (id: string, link: string) => void;
   onUploadVideo: (file: File) => void;
+  onControlVideo: (mediaId: string, action: "play" | "pause" | "restart") => void;
 }) {
   const [textTarget, setTextTarget] = useState<"title" | "body">("title");
   const [embedDraft, setEmbedDraft] = useState("");
@@ -284,7 +413,7 @@ function Inspector({
           <span>✎</span>内容
         </button>
         <button className={mode === "text" ? "active" : ""} onClick={() => setMode("text")}>
-          <span>Aa</span>文字
+          <span>Aa</span>排版
         </button>
         <button className={mode === "shapes" ? "active" : ""} onClick={() => setMode("shapes")}>
           <span>◇</span>图形
@@ -333,7 +462,14 @@ function Inspector({
             <div className="embed-editor">
               <label>{selectedLocalVideoId ? "已选本地视频" : "修改已选嵌入链接"}</label>
               {selectedLocalVideoId ? (
-                <small>本地视频已保存在浏览器中。需要更换时，删除当前对象并重新上传。</small>
+                <>
+                  <div className="local-video-controls">
+                    <button type="button" onClick={() => onControlVideo(selectedLocalVideoId, "play")}>▶ 播放</button>
+                    <button type="button" onClick={() => onControlVideo(selectedLocalVideoId, "pause")}>Ⅱ 暂停</button>
+                    <button type="button" onClick={() => onControlVideo(selectedLocalVideoId, "restart")}>↺ 从头播放</button>
+                  </div>
+                  <small>也可以双击白板中的视频进入交互模式，再使用视频自带控制条。</small>
+                </>
               ) : (
                 <>
                   <input
@@ -386,14 +522,9 @@ function Inspector({
       )}
       {mode === "text" && (
         <div className="panel-section scroll">
-          <div className="section-intro whiteboard-font-guide">
-            <span className="section-label">白板文字</span>
-            <p>先选中文字，再用顶部字体切换：A 霞鹜漫黑、&lt;/&gt; 得意黑、粗 A 霞鹜文楷；✎ 保留手绘体。</p>
-          </div>
-          <div className="divider" />
           <div className="section-intro">
-            <span className="section-label">成片文字</span>
-            <p>下面的标题与正文卡片只控制录制画面中的成片叠字。</p>
+            <span className="section-label">成片排版</span>
+            <p>这里控制当前分镜录制画面中的标题与正文。白板内选中的文字请使用左侧属性栏。</p>
           </div>
           <div className="target-switch">
             <button
@@ -648,7 +779,8 @@ function RecordingsModal({
 }
 
 export default function App() {
-  const { scenes, activeId, hydrate, updateScene } = useStudioStore();
+  const { projects, activeProjectId, scenes, activeId, hydrate, updateScene } = useStudioStore();
+  const activeScenes = scenes.filter((item) => item.projectId === activeProjectId);
   const scene = scenes.find((item) => item.id === activeId) ?? scenes[0];
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [takes, setTakes] = useState<Take[]>([]);
@@ -665,9 +797,15 @@ export default function App() {
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("content");
   const [selectionLabel, setSelectionLabel] = useState("当前分镜");
   const [selectedEmbed, setSelectedEmbed] = useState<SelectedEmbed | null>(null);
+  const [selectedTextFontFamily, setSelectedTextFontFamily] = useState<number | null>(null);
+  const [fontPanelHost, setFontPanelHost] = useState<HTMLElement | null>(null);
+  const [fontPickerOpen, setFontPickerOpen] = useState(false);
+  const [fontMenuPosition, setFontMenuPosition] = useState({ left: 0, top: 0, width: 0 });
+  const [screenCaptureStream, setScreenCaptureStream] = useState<MediaStream | null>(null);
   const whiteboardCanvas = useRef<HTMLCanvasElement>(document.createElement("canvas"));
   const outputCanvas = useRef<HTMLCanvasElement>(null);
   const cameraVideo = useRef<HTMLVideoElement>(null);
+  const screenCaptureVideo = useRef<HTMLVideoElement>(null);
   const drawFrameRef = useRef<() => void>(() => {});
   const excalidrawApiRef = useRef<any>(null);
   const captureLockedRef = useRef(false);
@@ -684,6 +822,42 @@ export default function App() {
   const theme = getTheme(scene.theme);
   const titleFont = compositeFamily(scene.titleCjk, scene.titleLatin);
   const bodyFont = compositeFamily(scene.bodyCjk, scene.bodyLatin);
+
+  useEffect(() => {
+    const canvasRoot = document.querySelector<HTMLElement>(".infinite-canvas");
+    if (!canvasRoot) return;
+    const syncHost = () => {
+      const menu = canvasRoot.querySelector<HTMLElement>(".App-menu__left");
+      if (!menu) {
+        setFontPanelHost(null);
+        return;
+      }
+      const fontSizeFieldset = Array.from(menu.querySelectorAll<HTMLElement>("fieldset"))
+        .find((fieldset) => fieldset.querySelector('[data-testid="fontSize-small"]'));
+      if (!fontSizeFieldset) {
+        setFontPanelHost(null);
+        return;
+      }
+      let nextHost = menu.querySelector<HTMLElement>(".whiteboard-font-host");
+      if (!nextHost) {
+        nextHost = document.createElement("div");
+        nextHost.className = "whiteboard-font-host";
+      }
+      if (fontSizeFieldset.nextElementSibling !== nextHost) {
+        fontSizeFieldset.insertAdjacentElement("afterend", nextHost);
+      }
+      setFontPanelHost((current) => current === nextHost ? current : nextHost);
+    };
+    syncHost();
+    const observer = new MutationObserver(syncHost);
+    observer.observe(canvasRoot, { childList: true, subtree: true });
+    return () => {
+      observer.disconnect();
+      canvasRoot.querySelector(".whiteboard-font-host")?.remove();
+    };
+  }, [excalidrawApi, scene.id]);
+
+  useEffect(() => setFontPickerOpen(false), [activeId, selectedTextFontFamily]);
 
   const captureVisibleBoard = useCallback(() => {
     const source = document.querySelector<HTMLCanvasElement>(
@@ -713,6 +887,23 @@ export default function App() {
     const context = target.getContext("2d");
     if (!context) return;
     context.clearRect(0, 0, width, height);
+    const sharedScreen = screenCaptureVideo.current;
+    if (screenCaptureStream && sharedScreen && sharedScreen.readyState >= 2) {
+      const screenScaleX = sharedScreen.videoWidth / window.innerWidth;
+      const screenScaleY = sharedScreen.videoHeight / window.innerHeight;
+      context.drawImage(
+        sharedScreen,
+        guideRect.left * screenScaleX,
+        guideRect.top * screenScaleY,
+        guideRect.width * screenScaleX,
+        guideRect.height * screenScaleY,
+        0,
+        0,
+        width,
+        height,
+      );
+      return;
+    }
     context.drawImage(source, sx, sy, sw, sh, 0, 0, width, height);
 
     document.querySelectorAll<HTMLVideoElement>(".local-video-embed").forEach((video) => {
@@ -724,10 +915,15 @@ export default function App() {
       const bottom = Math.min(rect.bottom, guideRect.bottom);
       if (right <= left || bottom <= top) return;
 
-      const sourceX = (left - rect.left) / rect.width * video.videoWidth;
-      const sourceY = (top - rect.top) / rect.height * video.videoHeight;
-      const sourceWidth = (right - left) / rect.width * video.videoWidth;
-      const sourceHeight = (bottom - top) / rect.height * video.videoHeight;
+      const coverScale = Math.max(rect.width / video.videoWidth, rect.height / video.videoHeight);
+      const visibleSourceWidth = rect.width / coverScale;
+      const visibleSourceHeight = rect.height / coverScale;
+      const cropX = (video.videoWidth - visibleSourceWidth) / 2;
+      const cropY = (video.videoHeight - visibleSourceHeight) / 2;
+      const sourceX = cropX + (left - rect.left) / coverScale;
+      const sourceY = cropY + (top - rect.top) / coverScale;
+      const sourceWidth = (right - left) / coverScale;
+      const sourceHeight = (bottom - top) / coverScale;
       const targetX = (left - guideRect.left) / guideRect.width * width;
       const targetY = (top - guideRect.top) / guideRect.height * height;
       const targetWidth = (right - left) / guideRect.width * width;
@@ -744,7 +940,7 @@ export default function App() {
         targetHeight,
       );
     });
-  }, []);
+  }, [screenCaptureStream]);
 
   const recorder = useRecorder({
     sceneId: scene.id,
@@ -764,6 +960,7 @@ export default function App() {
     captureWhiteboard: captureVisibleBoard,
     cameraScale: cameraScale / 100,
     cameraBorderWidth,
+    sharedScreenStream: screenCaptureStream,
   });
   drawFrameRef.current = recorder.drawFrame;
 
@@ -776,6 +973,10 @@ export default function App() {
     lockedViewportRef.current = null;
     setCaptureLocked(false);
   }, [activeId]);
+
+  useEffect(() => () => {
+    screenCaptureStream?.getTracks().forEach((track) => track.stop());
+  }, [screenCaptureStream]);
 
   useEffect(() => {
     if (!excalidrawApi || !scene.snapshot) return;
@@ -847,6 +1048,12 @@ export default function App() {
       );
       const selectedElements = elements.filter((element) => selectedIds.includes(element.id));
       const embed = selectedElements.find((element) => element.type === "embeddable" && element.link);
+      const selectedText = selectedElements.find((element) => element.type === "text");
+      const nextTextFontFamily = selectedText?.fontFamily
+        ?? (appState.activeTool?.type === "text" ? appState.currentItemFontFamily : null);
+      if (nextTextFontFamily != null) {
+        setSelectedTextFontFamily((current) => current === nextTextFontFamily ? current : nextTextFontFamily);
+      }
       setSelectedEmbed((current) => {
         if (!embed) return current === null ? current : null;
         if (current && current.id === embed.id && current.link === embed.link) return current;
@@ -948,6 +1155,11 @@ export default function App() {
       setNotice("单个本地视频暂时限制为 500 MB。");
       return;
     }
+    const playbackProbe = document.createElement("video");
+    if (file.type && playbackProbe.canPlayType(file.type) === "") {
+      setNotice("浏览器不支持这个视频编码。请转换为 H.264/AAC 的 MP4 或 WebM 后再上传。");
+      return;
+    }
     try {
       const media = await saveLocalVideo(file);
       insertEmbed(makeLocalVideoLink(media.id));
@@ -955,6 +1167,90 @@ export default function App() {
       setNotice("本地视频保存失败，可能是浏览器存储空间不足。");
     }
   }, [insertEmbed]);
+
+  const requestWebCapture = useCallback(async () => {
+    if (screenCaptureStream) {
+      screenCaptureStream.getTracks().forEach((track) => track.stop());
+      setScreenCaptureStream(null);
+      if (screenCaptureVideo.current) screenCaptureVideo.current.srcObject = null;
+      setNotice("已关闭网页捕获。");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: "browser" },
+        audio: true,
+        preferCurrentTab: true,
+        selfBrowserSurface: "include",
+        surfaceSwitching: "exclude",
+      } as DisplayMediaStreamOptions);
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack?.getSettings().displaySurface !== "browser") {
+        stream.getTracks().forEach((track) => track.stop());
+        setNotice("请在 Chrome 分享窗口中选择“当前标签页”，这样才能准确裁剪录制范围。");
+        return;
+      }
+      videoTrack.addEventListener("ended", () => {
+        setScreenCaptureStream(null);
+        if (screenCaptureVideo.current) screenCaptureVideo.current.srcObject = null;
+      }, { once: true });
+      setScreenCaptureStream(stream);
+      if (screenCaptureVideo.current) {
+        screenCaptureVideo.current.srcObject = stream;
+        await screenCaptureVideo.current.play();
+      }
+      setCaptureGuideVisible(true);
+      setNotice(stream.getAudioTracks().length
+        ? "网页捕获已开启，动态网页和在线视频画面、标签页声音都会进入录制。"
+        : "网页捕获已开启；未共享标签页声音，在线视频将只有画面。 ");
+    } catch (cause) {
+      if (cause instanceof DOMException && cause.name === "NotAllowedError") {
+        setNotice("没有开启网页捕获。含嵌入网页的分镜录制前需要共享当前标签页。");
+      } else {
+        setNotice("网页捕获启动失败，请确认使用桌面版 Chrome。");
+      }
+    }
+  }, [screenCaptureStream]);
+
+  const controlLocalVideo = useCallback((mediaId: string, action: "play" | "pause" | "restart") => {
+    const video = Array.from(document.querySelectorAll<HTMLVideoElement>(".local-video-embed"))
+      .find((candidate) => candidate.dataset.mediaId === mediaId);
+    if (!video) {
+      setNotice("视频仍在读取，请稍后再试。");
+      return;
+    }
+    if (action === "pause") {
+      video.pause();
+      setNotice("视频已暂停。");
+      return;
+    }
+    if (action === "restart") video.currentTime = 0;
+    void video.play()
+      .then(() => setNotice(action === "restart" ? "视频已从头播放。" : "视频正在播放。"))
+      .catch(() => setNotice("视频无法播放，可能是编码不受 Chrome 支持。建议使用 H.264/AAC 的 MP4 或 WebM。"));
+  }, []);
+
+  const applyWhiteboardFont = useCallback((fontFamily: number) => {
+    const api = excalidrawApiRef.current;
+    if (!api) return;
+    const selectedIds = api.getAppState().selectedElementIds ?? {};
+    let changed = 0;
+    const elements = api.getSceneElements().map((element: any) => {
+      if (element.type !== "text" || !selectedIds[element.id]) return element;
+      changed += 1;
+      return newElementWith(element, { fontFamily: fontFamily as any });
+    });
+    api.updateScene({
+      elements,
+      appState: { currentItemFontFamily: fontFamily },
+      captureUpdate: "IMMEDIATELY",
+    });
+    setSelectedTextFontFamily(fontFamily);
+    const choice = WHITEBOARD_FONT_OPTIONS.find((font) => font.family === fontFamily);
+    setNotice(changed
+      ? `已把 ${changed} 个文字对象切换为${choice?.name ?? "所选字体"}。`
+      : `新建文字将使用${choice?.name ?? "所选字体"}。`);
+  }, []);
 
   const updateEmbedLink = useCallback((id: string, rawLink: string) => {
     const link = rawLink.trim();
@@ -1088,11 +1384,19 @@ export default function App() {
   }, [recorder.requestDevices]);
 
   const beginTake = useCallback(() => {
+    const hasRemoteEmbed = excalidrawApiRef.current?.getSceneElements().some((element: any) =>
+      element.type === "embeddable" && element.link && !getLocalVideoId(element.link),
+    );
+    if (hasRemoteEmbed && !screenCaptureStream) {
+      setCaptureGuideVisible(true);
+      setNotice("当前分镜含网页或在线视频。请先点顶部“捕获网页”，并选择当前标签页。");
+      return;
+    }
     setCaptureGuideVisible(true);
     lockCaptureViewport();
     if (scene.script) setTeleprompterOpen(true);
     void recorder.beginRecording();
-  }, [lockCaptureViewport, recorder.beginRecording, scene.script]);
+  }, [lockCaptureViewport, recorder.beginRecording, scene.script, screenCaptureStream]);
 
   const syncInspectorFromCanvas = useCallback(() => {
     window.setTimeout(() => {
@@ -1103,6 +1407,10 @@ export default function App() {
         .getSceneElements()
         .filter((element: any) => selectedIds[element.id]);
       const embed = selectedElements.find((element: any) => element.type === "embeddable" && element.link);
+      const selectedText = selectedElements.find((element: any) => element.type === "text");
+      const nextTextFontFamily = selectedText?.fontFamily
+        ?? (appState.activeTool?.type === "text" ? appState.currentItemFontFamily : null);
+      if (nextTextFontFamily != null) setSelectedTextFontFamily(nextTextFontFamily);
       if (embed) {
         setInspectorMode("content");
         setSelectedEmbed({ id: embed.id, link: embed.link });
@@ -1143,11 +1451,19 @@ export default function App() {
         <strong>请在桌面 Chrome 中打开</strong>
         <span>白板拍摄工作台需要至少 1180px 的窗口宽度。</span>
       </div>
-      <main className={`app ${recordingLocked ? "is-recording" : ""}`}>
+      <main className={`app ${recordingLocked ? "is-recording" : ""} ${screenCaptureStream ? "screen-capture-active" : ""}`}>
         <header className="topbar">
           <div className="brand"><span className="brand-mark">W</span><strong>Whiteboard Studio</strong><em>LOCAL</em></div>
           <div className="save-state"><span /> 已自动保存到本地</div>
           <div className="top-controls">
+            <button
+              className={`top-action ${screenCaptureStream ? "active" : ""}`}
+              onClick={() => void requestWebCapture()}
+              disabled={recordingLocked}
+              title="让嵌入网页和在线视频进入录制画面"
+            >
+              {screenCaptureStream ? "● 网页捕获中" : "▣ 捕获网页"}
+            </button>
             <button className={`top-action recordings-action ${recordingsOpen ? "active" : ""}`} onClick={() => setRecordingsOpen(true)}>
               ▶ 录制文件 {takes.length > 0 && <b>{takes.length}</b>}
             </button>
@@ -1165,7 +1481,13 @@ export default function App() {
           </div>
         </header>
         <div className="workspace">
-          <SceneSidebar scenes={scenes} activeId={activeId} locked={recordingLocked} />
+          <SceneSidebar
+            projects={projects}
+            activeProjectId={activeProjectId}
+            scenes={activeScenes}
+            activeId={activeId}
+            locked={recordingLocked}
+          />
           <section className="stage-column" onPointerDownCapture={syncInspectorFromCanvas}>
             <div className="infinite-canvas">
               <WhiteboardCanvas
@@ -1245,6 +1567,10 @@ export default function App() {
               <video
                 ref={cameraVideo}
                 className="camera-source-video"
+                style={{
+                  width: `${aspectRatio === "16:9" ? cameraScale * 9 / 16 : cameraScale}%`,
+                  borderWidth: cameraBorderWidth,
+                }}
                 autoPlay
                 muted
                 playsInline
@@ -1252,6 +1578,7 @@ export default function App() {
               {recorder.countdown > 0 && <div className="countdown">{recorder.countdown}</div>}
               {recorder.status === "paused" && <div className="paused-badge">PAUSED</div>}
             </div>
+            <video ref={screenCaptureVideo} className="screen-capture-source" autoPlay muted playsInline />
             <div className="canvas-status">
               <span className="live-dot" />
               无限白板
@@ -1289,6 +1616,7 @@ export default function App() {
             onInsertEmbed={insertEmbed}
             onUpdateEmbed={updateEmbedLink}
             onUploadVideo={(file) => void uploadLocalVideo(file)}
+            onControlVideo={controlLocalVideo}
           />
         </div>
         <section className="takes-bar">
@@ -1311,6 +1639,67 @@ export default function App() {
             onDownload={downloadTake}
             onDelete={removeTake}
           />
+        )}
+        {fontPanelHost && inspectorMode === "text" && createPortal(
+          <div className="canvas-font-fieldset">
+            <span className="canvas-font-label">字体</span>
+            <button
+              type="button"
+              className="canvas-font-trigger"
+              aria-haspopup="listbox"
+              aria-expanded={fontPickerOpen}
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect();
+                setFontMenuPosition({ left: rect.left, top: rect.bottom + 6, width: rect.width });
+                setFontPickerOpen((open) => !open);
+              }}
+            >
+              {(() => {
+                const current = WHITEBOARD_FONT_OPTIONS.find((font) => font.family === selectedTextFontFamily);
+                return (
+                  <>
+                    <span className="canvas-font-trigger-name">{current?.name ?? "选择字体"}</span>
+                    <span
+                      className="canvas-font-trigger-preview"
+                      style={{ fontFamily: current?.previewFamily }}
+                    >字体 Aa</span>
+                    <span className="canvas-font-chevron" aria-hidden="true">⌄</span>
+                  </>
+                );
+              })()}
+            </button>
+            {fontPickerOpen && (
+              <div
+                className="canvas-font-menu"
+                role="listbox"
+                aria-label="网站字体"
+                style={{ left: fontMenuPosition.left, top: fontMenuPosition.top, width: fontMenuPosition.width }}
+              >
+                {(["中文", "English"] as const).map((language) => (
+                  <div className="canvas-font-group" key={language}>
+                    <span className="canvas-font-group-label">{language}</span>
+                    {WHITEBOARD_FONT_OPTIONS.filter((font) => font.language === language).map((font) => (
+                      <button
+                        key={font.id}
+                        type="button"
+                        role="option"
+                        aria-selected={selectedTextFontFamily === font.family}
+                        className={selectedTextFontFamily === font.family ? "active" : ""}
+                        onClick={() => applyWhiteboardFont(font.family)}
+                      >
+                        <span className="canvas-font-option-name">{font.name}</span>
+                        <span
+                          className="canvas-font-option-preview"
+                          style={{ fontFamily: font.previewFamily }}
+                        >字体 Aa</span>
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>,
+          fontPanelHost,
         )}
       </main>
     </>

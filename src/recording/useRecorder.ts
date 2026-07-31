@@ -51,6 +51,7 @@ type RecorderOptions = {
   textBlockGap: number;
   cameraScale: number;
   cameraBorderWidth: number;
+  sharedScreenStream?: MediaStream | null;
   captureWhiteboard?: () => void;
 };
 
@@ -69,6 +70,7 @@ export function useRecorder(options: RecorderOptions) {
   const pausedAtRef = useRef(0);
   const pausedTotalRef = useRef(0);
   const resolveRef = useRef<((take: Take) => void) | null>(null);
+  const audioContextRef = useRef<AudioContext | null>(null);
 
   const move = useCallback((event: Parameters<typeof transition>[1]) => {
     const next = transition(statusRef.current, event);
@@ -250,9 +252,25 @@ export function useRecorder(options: RecorderOptions) {
     setCountdown(0);
     drawFrame();
     const canvasStream = options.outputCanvas.current.captureStream(30);
+    const audioTracks = [
+      ...mediaStream.getAudioTracks(),
+      ...(options.sharedScreenStream?.getAudioTracks() ?? []),
+    ];
+    let recordingAudioTracks = audioTracks;
+    if (audioTracks.length > 1) {
+      const audioContext = new AudioContext();
+      const destination = audioContext.createMediaStreamDestination();
+      audioTracks.forEach((track) => {
+        const source = audioContext.createMediaStreamSource(new MediaStream([track]));
+        source.connect(destination);
+      });
+      await audioContext.resume();
+      audioContextRef.current = audioContext;
+      recordingAudioTracks = destination.stream.getAudioTracks();
+    }
     const combined = new MediaStream([
       ...canvasStream.getVideoTracks(),
-      ...mediaStream.getAudioTracks(),
+      ...recordingAudioTracks,
     ]);
     const mimeType = supportedMime();
     const recorder = new MediaRecorder(combined, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
@@ -266,6 +284,8 @@ export function useRecorder(options: RecorderOptions) {
       setStatus("error");
     };
     recorder.onstop = () => {
+      void audioContextRef.current?.close();
+      audioContextRef.current = null;
       const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "video/webm" });
       const take: Take = {
         id: crypto.randomUUID(),
