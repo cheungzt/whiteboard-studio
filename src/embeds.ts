@@ -77,3 +77,15 @@ export function describeEmbed(link: string | null | undefined): EmbedDescriptor 
 
 export const validateEmbedLink = (link: string) => describeEmbed(link) !== null;
 
+export const needsWebCapture = (
+  elements: readonly { type?: string; link?: string | null }[],
+  hasWebCapture: boolean,
+) => !hasWebCapture && elements.some((element) =>
+  element.type === "embeddable" && Boolean(element.link) && !getLocalVideoId(element.link),
+);
+
+export const shouldRequestWebCapture = (
+  action: "preview" | "record",
+  elements: readonly { type?: string; link?: string | null }[],
+  hasWebCapture: boolean,
+) => action === "record" && needsWebCapture(elements, hasWebCapture);

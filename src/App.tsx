@@ -13,12 +13,89 @@ import { useStudioStore } from "./store";
 import { applyThemeToElements, getTheme, SHAPE_THEMES } from "./themes";
 import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
-import { describeEmbed, getLocalVideoId, makeLocalVideoLink, validateEmbedLink } from "./embeds";
+import { clipRectToCanvas, type CanvasRect } from "./recording/embedPlaceholder";
+import {
+  describeEmbed,
+  getLocalVideoId,
+  makeLocalVideoLink,
+  shouldRequestWebCapture,
+  validateEmbedLink,
+} from "./embeds";
 
 const formatTime = (ms: number) => {
   const total = Math.floor(ms / 1000);
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 };
+
+function EmbedPreviewOverlay({
+  visible,
+  screenCaptureActive,
+  dark,
+}: {
+  visible: boolean;
+  screenCaptureActive: boolean;
+  dark: boolean;
+}) {
+  const [rects, setRects] = useState<CanvasRect[]>([]);
+
+  useEffect(() => {
+    if (!visible || screenCaptureActive) {
+      setRects([]);
+      return;
+    }
+
+    let frame = 0;
+    let signature = "";
+    const measure = () => {
+      const guide = document.querySelector<HTMLElement>(".capture-guide");
+      if (guide) {
+        const guideRect = guide.getBoundingClientRect();
+        const containers = new Set<HTMLElement>();
+        document.querySelectorAll<HTMLElement>(".remote-embed-placeholder, .remote-embed-frame")
+          .forEach((embed) => {
+            containers.add(
+              embed.closest<HTMLElement>(".excalidraw__embeddable-container") ?? embed,
+            );
+          });
+        const nextRects = [...containers]
+          .map((embed) => clipRectToCanvas(
+            embed.getBoundingClientRect(),
+            guideRect,
+            guideRect.width,
+            guideRect.height,
+          ))
+          .filter((rect): rect is CanvasRect => rect !== null);
+        const nextSignature = nextRects
+          .map((rect) => [rect.x, rect.y, rect.width, rect.height].map(Math.round).join(":"))
+          .join("|");
+        if (nextSignature !== signature) {
+          signature = nextSignature;
+          setRects(nextRects);
+        }
+      }
+      frame = requestAnimationFrame(measure);
+    };
+    measure();
+    return () => cancelAnimationFrame(frame);
+  }, [screenCaptureActive, visible]);
+
+  if (!visible || screenCaptureActive || rects.length === 0) return null;
+  return (
+    <div className={`embed-preview-overlay ${dark ? "dark" : ""}`} aria-hidden="true">
+      {rects.map((rect, index) => (
+        <div
+          className="embed-preview-card"
+          key={`${index}-${Math.round(rect.x)}-${Math.round(rect.y)}`}
+          style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
+        >
+          <span className="embed-preview-play"><i /></span>
+          <strong>网页 / 视频</strong>
+          <small>开始录制后显示实际内容</small>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 const EXCALIDRAW_UI_OPTIONS = {
   canvasActions: {
@@ -188,8 +265,13 @@ function LocalVideoEmbed({ mediaId }: { mediaId: string }) {
   );
 }
 
-function RemoteEmbed({ source, label }: { source: string; label: string }) {
-  const [loaded, setLoaded] = useState(false);
+function RemoteEmbed({ source, label, autoLoad }: { source: string; label: string; autoLoad: boolean }) {
+  const [loaded, setLoaded] = useState(autoLoad);
+
+  useEffect(() => {
+    if (autoLoad) setLoaded(true);
+  }, [autoLoad]);
+
   if (!loaded) {
     return (
       <div className="remote-embed-placeholder">
@@ -802,6 +884,9 @@ export default function App() {
   const [fontPickerOpen, setFontPickerOpen] = useState(false);
   const [fontMenuPosition, setFontMenuPosition] = useState({ left: 0, top: 0, width: 0 });
   const [screenCaptureStream, setScreenCaptureStream] = useState<MediaStream | null>(null);
+  const [webCapturePending, setWebCapturePending] = useState(false);
+  const [startAfterWebCapture, setStartAfterWebCapture] = useState(false);
+  const [startAfterDevices, setStartAfterDevices] = useState(false);
   const whiteboardCanvas = useRef<HTMLCanvasElement>(document.createElement("canvas"));
   const outputCanvas = useRef<HTMLCanvasElement>(null);
   const cameraVideo = useRef<HTMLVideoElement>(null);
@@ -1116,8 +1201,8 @@ export default function App() {
     if (descriptor.kind === "local-video") {
       return <LocalVideoEmbed mediaId={descriptor.source} />;
     }
-    return <RemoteEmbed source={descriptor.source} label={descriptor.label} />;
-  }, []);
+    return <RemoteEmbed source={descriptor.source} label={descriptor.label} autoLoad={Boolean(screenCaptureStream)} />;
+  }, [screenCaptureStream]);
 
   const insertEmbed = useCallback((rawLink: string) => {
     const link = rawLink.trim();
@@ -1168,14 +1253,9 @@ export default function App() {
     }
   }, [insertEmbed]);
 
-  const requestWebCapture = useCallback(async () => {
-    if (screenCaptureStream) {
-      screenCaptureStream.getTracks().forEach((track) => track.stop());
-      setScreenCaptureStream(null);
-      if (screenCaptureVideo.current) screenCaptureVideo.current.srcObject = null;
-      setNotice("已关闭网页捕获。");
-      return;
-    }
+  const enableWebCapture = useCallback(async () => {
+    if (screenCaptureStream) return screenCaptureStream;
+    setWebCapturePending(true);
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: { displaySurface: "browser" },
@@ -1188,29 +1268,48 @@ export default function App() {
       if (videoTrack?.getSettings().displaySurface !== "browser") {
         stream.getTracks().forEach((track) => track.stop());
         setNotice("请在 Chrome 分享窗口中选择“当前标签页”，这样才能准确裁剪录制范围。");
-        return;
+        return null;
       }
       videoTrack.addEventListener("ended", () => {
         setScreenCaptureStream(null);
         if (screenCaptureVideo.current) screenCaptureVideo.current.srcObject = null;
       }, { once: true });
-      setScreenCaptureStream(stream);
       if (screenCaptureVideo.current) {
         screenCaptureVideo.current.srcObject = stream;
         await screenCaptureVideo.current.play();
       }
+      setScreenCaptureStream(stream);
       setCaptureGuideVisible(true);
       setNotice(stream.getAudioTracks().length
         ? "网页捕获已开启，动态网页和在线视频画面、标签页声音都会进入录制。"
         : "网页捕获已开启；未共享标签页声音，在线视频将只有画面。 ");
+      return stream;
     } catch (cause) {
       if (cause instanceof DOMException && cause.name === "NotAllowedError") {
         setNotice("没有开启网页捕获。含嵌入网页的分镜录制前需要共享当前标签页。");
       } else {
         setNotice("网页捕获启动失败，请确认使用桌面版 Chrome。");
       }
+      return null;
+    } finally {
+      setWebCapturePending(false);
     }
   }, [screenCaptureStream]);
+
+  const toggleWebCapture = useCallback(() => {
+    if (!screenCaptureStream) {
+      void enableWebCapture();
+      return;
+    }
+    screenCaptureStream.getTracks().forEach((track) => track.stop());
+    setScreenCaptureStream(null);
+    if (screenCaptureVideo.current) screenCaptureVideo.current.srcObject = null;
+    setNotice("已关闭网页捕获。");
+  }, [enableWebCapture, screenCaptureStream]);
+
+  const toggleCaptureGuide = useCallback(() => {
+    setCaptureGuideVisible((visible) => !visible);
+  }, []);
 
   const controlLocalVideo = useCallback((mediaId: string, action: "play" | "pause" | "restart") => {
     const video = Array.from(document.querySelectorAll<HTMLVideoElement>(".local-video-embed"))
@@ -1380,23 +1479,44 @@ export default function App() {
 
   const requestDevices = useCallback(() => {
     setCaptureGuideVisible(true);
+    setStartAfterDevices(true);
     void recorder.requestDevices();
   }, [recorder.requestDevices]);
 
-  const beginTake = useCallback(() => {
-    const hasRemoteEmbed = excalidrawApiRef.current?.getSceneElements().some((element: any) =>
-      element.type === "embeddable" && element.link && !getLocalVideoId(element.link),
-    );
-    if (hasRemoteEmbed && !screenCaptureStream) {
-      setCaptureGuideVisible(true);
-      setNotice("当前分镜含网页或在线视频。请先点顶部“捕获网页”，并选择当前标签页。");
-      return;
-    }
+  const startTakeNow = useCallback(() => {
     setCaptureGuideVisible(true);
     lockCaptureViewport();
     if (scene.script) setTeleprompterOpen(true);
     void recorder.beginRecording();
-  }, [lockCaptureViewport, recorder.beginRecording, scene.script, screenCaptureStream]);
+  }, [lockCaptureViewport, recorder.beginRecording, scene.script]);
+
+  const beginTake = useCallback(() => {
+    const elements = excalidrawApiRef.current?.getSceneElements() ?? [];
+    if (shouldRequestWebCapture("record", elements, Boolean(screenCaptureStream))) {
+      setCaptureGuideVisible(true);
+      setStartAfterWebCapture(true);
+      setNotice("当前分镜含网页或在线视频，请在弹窗中选择“当前标签页”。授权后会自动开始录制。");
+      void enableWebCapture().then((stream) => {
+        if (!stream) setStartAfterWebCapture(false);
+      });
+      return;
+    }
+    startTakeNow();
+  }, [enableWebCapture, screenCaptureStream, startTakeNow]);
+
+  useEffect(() => {
+    if (!startAfterWebCapture || !screenCaptureStream) return;
+    setStartAfterWebCapture(false);
+    const frame = requestAnimationFrame(startTakeNow);
+    return () => cancelAnimationFrame(frame);
+  }, [screenCaptureStream, startAfterWebCapture, startTakeNow]);
+
+  useEffect(() => {
+    if (!startAfterDevices || !recorder.mediaStream || recorder.status !== "preview") return;
+    setStartAfterDevices(false);
+    const frame = requestAnimationFrame(beginTake);
+    return () => cancelAnimationFrame(frame);
+  }, [beginTake, recorder.mediaStream, recorder.status, startAfterDevices]);
 
   const syncInspectorFromCanvas = useCallback(() => {
     window.setTimeout(() => {
@@ -1433,6 +1553,7 @@ export default function App() {
         event.preventDefault();
         if (recorder.status === "recording" || recorder.status === "paused") void finishTake();
         else if (recorder.status === "preview" || recorder.status === "completed") beginTake();
+        else if (recorder.status === "idle" || recorder.status === "error") requestDevices();
       }
       if (event.key.toLowerCase() === "t" && !event.metaKey && !event.ctrlKey && !event.altKey) {
         setInspectorMode("text");
@@ -1443,7 +1564,7 @@ export default function App() {
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [beginTake, finishTake, recorder]);
+  }, [beginTake, finishTake, recorder, requestDevices]);
 
   return (
     <>
@@ -1453,21 +1574,24 @@ export default function App() {
       </div>
       <main className={`app ${recordingLocked ? "is-recording" : ""} ${screenCaptureStream ? "screen-capture-active" : ""}`}>
         <header className="topbar">
-          <div className="brand"><span className="brand-mark">W</span><strong>Whiteboard Studio</strong><em>LOCAL</em></div>
+          <div className="brand">
+            <span className="brand-mark" aria-hidden="true"><span>1</span></span>
+            <strong>TAKE ONE</strong>
+          </div>
           <div className="save-state"><span /> 已自动保存到本地</div>
           <div className="top-controls">
             <button
               className={`top-action ${screenCaptureStream ? "active" : ""}`}
-              onClick={() => void requestWebCapture()}
-              disabled={recordingLocked}
+              onClick={toggleWebCapture}
+              disabled={recordingLocked || webCapturePending}
               title="让嵌入网页和在线视频进入录制画面"
             >
-              {screenCaptureStream ? "● 网页捕获中" : "▣ 捕获网页"}
+              {webCapturePending ? "… 等待选择标签页" : screenCaptureStream ? "● 网页捕获中" : "▣ 捕获网页"}
             </button>
             <button className={`top-action recordings-action ${recordingsOpen ? "active" : ""}`} onClick={() => setRecordingsOpen(true)}>
               ▶ 录制文件 {takes.length > 0 && <b>{takes.length}</b>}
             </button>
-            <button className={`top-action ${captureGuideVisible ? "active" : ""}`} onClick={() => setCaptureGuideVisible((value) => !value)}>
+            <button className={`top-action ${captureGuideVisible ? "active" : ""}`} onClick={toggleCaptureGuide}>
               ▣ 录制范围
             </button>
             <button className={`top-action ${teleprompterOpen ? "active" : ""}`} onClick={() => setTeleprompterOpen((value) => !value)}>
@@ -1510,6 +1634,11 @@ export default function App() {
                 ref={outputCanvas}
                 className="capture-output-canvas"
                 aria-label="录制画面"
+              />
+              <EmbedPreviewOverlay
+                visible={captureGuideVisible}
+                screenCaptureActive={Boolean(screenCaptureStream)}
+                dark={scene.theme === "chalk"}
               />
               <span className="capture-guide-label">录制区域 · {aspectRatio}</span>
               <div className="capture-guide-controls">
@@ -1587,7 +1716,14 @@ export default function App() {
             <div className="record-dock">
               <div className="timer"><span className={recorder.status === "recording" ? "recording" : ""} /> {formatTime(recorder.elapsedMs)}</div>
               {!recorder.mediaStream ? (
-                <button className="primary" onClick={requestDevices}>开启摄像头与麦克风</button>
+                <button
+                  className="record"
+                  onClick={requestDevices}
+                  disabled={recorder.status === "requesting_permissions"}
+                  title="首次使用会请求摄像头与麦克风权限"
+                >
+                  <span /> {recorder.status === "requesting_permissions" ? "正在连接设备…" : "开始录制"}
+                </button>
               ) : recorder.status === "recording" ? (
                 <>
                   <button onClick={recorder.pause}>Ⅱ 暂停</button>
