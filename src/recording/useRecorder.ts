@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AspectRatio, RecordingStatus, Take } from "../types";
+import { getCenteredSquareCrop } from "./canvasGeometry";
 import { transition } from "./stateMachine";
 
 const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
@@ -167,10 +168,23 @@ export function useRecorder(options: RecorderOptions) {
       ctx.beginPath();
       ctx.arc(x + diameter / 2, y + diameter / 2, diameter / 2, 0, Math.PI * 2);
       ctx.clip();
-      if (video && video.readyState >= 2) {
+      const crop = video && video.readyState >= 2
+        ? getCenteredSquareCrop(video.videoWidth, video.videoHeight)
+        : null;
+      if (video && crop) {
         ctx.translate(x + diameter, y);
         ctx.scale(-1, 1);
-        ctx.drawImage(video, 0, 0, diameter, diameter);
+        ctx.drawImage(
+          video,
+          crop.x,
+          crop.y,
+          crop.width,
+          crop.height,
+          0,
+          0,
+          diameter,
+          diameter,
+        );
       } else {
         ctx.fillStyle = "#242522";
         ctx.fillRect(x, y, diameter, diameter);
