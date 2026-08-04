@@ -15,6 +15,7 @@ export const CJK_FONTS: FontChoice[] = [
 
 export const LATIN_FONTS: FontChoice[] = [
   { id: "architects", name: "Architects Daughter", language: "English", family: "'Architects Daughter'" },
+  { id: "excalifont", name: "Excalifont", language: "English", family: "'Excalifont'" },
   { id: "permanent-marker", name: "Permanent Marker", language: "English", family: "'Permanent Marker'" },
   { id: "oswald", name: "Oswald", language: "English", family: "'Oswald'" },
 ];

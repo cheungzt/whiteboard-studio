@@ -10,9 +10,10 @@ import "@excalidraw/excalidraw/index.css";
 import { CJK_FONTS, LATIN_FONTS, compositeFamily, fontChoice } from "./fonts";
 import { deleteTake, loadLocalMedia, loadTakes, saveLocalVideo, saveTake } from "./db";
 import { useStudioStore } from "./store";
-import { applyThemeToElements, getTheme, SHAPE_THEMES } from "./themes";
+import { applyThemeToElements, getExcalidrawUiTheme, getTheme, SHAPE_THEMES } from "./themes";
 import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
+import { MediaPopover } from "./MediaPopover";
 import { clipRectToCanvas, type CanvasRect } from "./recording/embedPlaceholder";
 import {
   describeEmbed,
@@ -140,6 +141,13 @@ const WHITEBOARD_FONT_OPTIONS = [
     language: "English",
     family: FONT_FAMILY.Virgil,
     previewFamily: "Architects Daughter",
+  },
+  {
+    id: "excalifont",
+    name: "Excalifont",
+    language: "English",
+    family: FONT_FAMILY.Excalifont,
+    previewFamily: "Excalifont",
   },
   {
     id: "permanent-marker",
@@ -339,12 +347,14 @@ function SceneSidebar({
   scenes,
   activeId,
   locked,
+  onClose,
 }: {
   projects: Project[];
   activeProjectId: string;
   scenes: Scene[];
   activeId: string;
   locked: boolean;
+  onClose: () => void;
 }) {
   const {
     addProject,
@@ -364,7 +374,10 @@ function SceneSidebar({
           <span className="eyebrow">PROJECTS</span>
           <h2>项目</h2>
         </div>
-        <button className="icon-button" onClick={addProject} disabled={locked} aria-label="新增项目">＋</button>
+        <div className="panel-heading-actions">
+          <button className="icon-button" onClick={addProject} disabled={locked} aria-label="新增项目">＋</button>
+          <button className="icon-button panel-close" onClick={onClose} aria-label="收起项目面板">‹</button>
+        </div>
       </div>
       <div className="project-list" aria-label="项目列表">
         {projects.map((project) => {
@@ -452,10 +465,9 @@ function Inspector({
   applyTheme,
   selectionLabel,
   selectedEmbed,
-  onInsertEmbed,
   onUpdateEmbed,
-  onUploadVideo,
   onControlVideo,
+  onClose,
 }: {
   scene: Scene;
   mode: InspectorMode;
@@ -464,15 +476,12 @@ function Inspector({
   applyTheme: (themeId: Scene["theme"]) => void;
   selectionLabel: string;
   selectedEmbed: SelectedEmbed | null;
-  onInsertEmbed: (link: string) => void;
   onUpdateEmbed: (id: string, link: string) => void;
-  onUploadVideo: (file: File) => void;
   onControlVideo: (mediaId: string, action: "play" | "pause" | "restart") => void;
+  onClose: () => void;
 }) {
   const [textTarget, setTextTarget] = useState<"title" | "body">("title");
   const [embedDraft, setEmbedDraft] = useState("");
-  const [newEmbedUrl, setNewEmbedUrl] = useState("");
-  const videoInput = useRef<HTMLInputElement>(null);
   const cjkValue = textTarget === "title" ? scene.titleCjk : scene.bodyCjk;
   const latinValue = textTarget === "title" ? scene.titleLatin : scene.bodyLatin;
   const lineHeight = textTarget === "title" ? scene.titleLineHeight : scene.bodyLineHeight;
@@ -489,6 +498,7 @@ function Inspector({
           <span className="eyebrow">PROPERTIES</span>
           <strong>{selectionLabel}</strong>
         </div>
+        <button className="icon-button panel-close" onClick={onClose} aria-label="收起属性面板">›</button>
       </div>
       <div className="property-tabs">
         <button className={mode === "content" ? "active" : ""} onClick={() => setMode("content")}>
@@ -503,45 +513,8 @@ function Inspector({
       </div>
       {mode === "content" && (
         <div className="panel-section scroll">
-          <div className="section-intro">
-            <span className="section-label">网页与视频</span>
-            <p>插入远程链接，或上传本地视频。白板只在你点击后加载远程内容。</p>
-          </div>
-          <div className="media-tools">
-            <button type="button" onClick={() => videoInput.current?.click()}>上传本地视频</button>
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => {
-                onInsertEmbed(newEmbedUrl);
-                setNewEmbedUrl("");
-              }}
-              disabled={!newEmbedUrl.trim()}
-            >
-              插入链接
-            </button>
-            <input
-              aria-label="网页或视频链接"
-              placeholder="https://…"
-              value={newEmbedUrl}
-              onChange={(event) => setNewEmbedUrl(event.target.value)}
-              style={{ gridColumn: "1 / -1" }}
-            />
-            <input
-              ref={videoInput}
-              type="file"
-              accept="video/mp4,video/webm,video/quicktime,video/x-m4v"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) onUploadVideo(file);
-                event.target.value = "";
-              }}
-            />
-            <p className="media-help">本地视频可进入录制画面；外部网页和在线视频受网站安全限制，只能在白板中交互。</p>
-          </div>
           {selectedEmbed && (
-            <div className="embed-editor">
+            <div className="embed-editor selected-media-editor">
               <label>{selectedLocalVideoId ? "已选本地视频" : "修改已选嵌入链接"}</label>
               {selectedLocalVideoId ? (
                 <>
@@ -680,7 +653,7 @@ function Inspector({
         <div className="panel-section scroll">
           <div className="section-intro">
             <span className="section-label">图形风格 · 黑白</span>
-            <p>选中图形时只应用到选区；没有选区时应用到整张白板。</p>
+            <p>切换后会立即应用到整张白板，并与录制画面保持一致。</p>
           </div>
           <div className="theme-grid">
             {SHAPE_THEMES.map((theme) => (
@@ -867,6 +840,10 @@ export default function App() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("16:9");
   const [takes, setTakes] = useState<Take[]>([]);
   const [recordingsOpen, setRecordingsOpen] = useState(false);
+  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [mediaPopoverOpen, setMediaPopoverOpen] = useState(false);
+  const embedToolActiveRef = useRef(false);
   const [notice, setNotice] = useState("");
   const [excalidrawApi, setExcalidrawApi] = useState<any>(null);
   const [captureGuideVisible, setCaptureGuideVisible] = useState(false);
@@ -1134,6 +1111,16 @@ export default function App() {
       const selectedElements = elements.filter((element) => selectedIds.includes(element.id));
       const embed = selectedElements.find((element) => element.type === "embeddable" && element.link);
       const selectedText = selectedElements.find((element) => element.type === "text");
+      const embedToolActive = appState.activeTool?.type === "embeddable";
+      if (embedToolActive && !embedToolActiveRef.current) {
+        embedToolActiveRef.current = true;
+        setMediaPopoverOpen(true);
+        window.requestAnimationFrame(() => {
+          excalidrawApiRef.current?.setActiveTool({ type: "selection" });
+        });
+      } else if (!embedToolActive) {
+        embedToolActiveRef.current = false;
+      }
       const nextTextFontFamily = selectedText?.fontFamily
         ?? (appState.activeTool?.type === "text" ? appState.currentItemFontFamily : null);
       if (nextTextFontFamily != null) {
@@ -1418,13 +1405,7 @@ export default function App() {
     if (!excalidrawApi) return;
     const nextTheme = getTheme(themeId);
     const elements = excalidrawApi.getSceneElements();
-    const selectedIds = excalidrawApi.getAppState().selectedElementIds ?? {};
-    const hasSelection = Object.values(selectedIds).some(Boolean);
-    const themed = hasSelection
-      ? elements.map((element: any) =>
-          selectedIds[element.id] ? applyThemeToElements([element], themeId)[0] : element,
-        )
-      : applyThemeToElements(elements, themeId);
+    const themed = applyThemeToElements(elements, themeId);
     updateScene(scene.id, { theme: themeId });
     excalidrawApi.updateScene({
       elements: themed,
@@ -1438,7 +1419,7 @@ export default function App() {
       },
       captureUpdate: "IMMEDIATELY",
     });
-    setNotice(`已把「${nextTheme.name}」应用到${hasSelection ? "选中图形" : "当前分镜"}。`);
+    setNotice(`已把「${nextTheme.name}」应用到当前分镜。`);
   }, [excalidrawApi, scene.id, updateScene]);
 
   const finishTake = useCallback(async () => {
@@ -1532,13 +1513,16 @@ export default function App() {
         ?? (appState.activeTool?.type === "text" ? appState.currentItemFontFamily : null);
       if (nextTextFontFamily != null) setSelectedTextFontFamily(nextTextFontFamily);
       if (embed) {
+        setRightPanelOpen(true);
         setInspectorMode("content");
         setSelectedEmbed({ id: embed.id, link: embed.link });
         setSelectionLabel("已选嵌入内容");
       } else if (appState.activeTool?.type === "text" || selectedElements.some((element: any) => element.type === "text")) {
+        setRightPanelOpen(true);
         setInspectorMode("text");
         setSelectionLabel(selectedElements.length ? `已选 ${selectedElements.length} 个文字对象` : "文字工具");
       } else if (selectedElements.length) {
+        setRightPanelOpen(true);
         setInspectorMode("shapes");
         setSelectionLabel(`已选 ${selectedElements.length} 个图形`);
       }
@@ -1574,9 +1558,19 @@ export default function App() {
       </div>
       <main className={`app ${recordingLocked ? "is-recording" : ""} ${screenCaptureStream ? "screen-capture-active" : ""}`}>
         <header className="topbar">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true"><span>1</span></span>
-            <strong>TAKE ONE</strong>
+          <div className="topbar-start">
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true"><span>1</span></span>
+              <strong>TAKE ONE</strong>
+            </div>
+            <button
+              type="button"
+              className={`panel-toggle ${leftPanelOpen ? "active" : ""}`}
+              aria-pressed={leftPanelOpen}
+              onClick={() => setLeftPanelOpen((open) => !open)}
+            >
+              <span className="panel-toggle-icon left" aria-hidden="true" /> 项目
+            </button>
           </div>
           <div className="save-state"><span /> 已自动保存到本地</div>
           <div className="top-controls">
@@ -1597,6 +1591,14 @@ export default function App() {
             <button className={`top-action ${teleprompterOpen ? "active" : ""}`} onClick={() => setTeleprompterOpen((value) => !value)}>
               ☷ 提词器
             </button>
+            <button
+              type="button"
+              className={`panel-toggle ${rightPanelOpen ? "active" : ""}`}
+              aria-pressed={rightPanelOpen}
+              onClick={() => setRightPanelOpen((open) => !open)}
+            >
+              属性 <span className="panel-toggle-icon right" aria-hidden="true" />
+            </button>
             <div className="ratio-control" aria-label="视频比例">
               {(["16:9", "3:4", "9:16"] as AspectRatio[]).map((ratio) => (
                 <button key={ratio} className={aspectRatio === ratio ? "active" : ""} onClick={() => setAspectRatio(ratio)} disabled={recordingLocked || captureLocked}>{ratio}</button>
@@ -1604,13 +1606,14 @@ export default function App() {
             </div>
           </div>
         </header>
-        <div className="workspace">
+        <div className={`workspace ${leftPanelOpen ? "" : "left-collapsed"} ${rightPanelOpen ? "" : "right-collapsed"}`}>
           <SceneSidebar
             projects={projects}
             activeProjectId={activeProjectId}
             scenes={activeScenes}
             activeId={activeId}
             locked={recordingLocked}
+            onClose={() => setLeftPanelOpen(false)}
           />
           <section className="stage-column" onPointerDownCapture={syncInspectorFromCanvas}>
             <div className="infinite-canvas">
@@ -1620,9 +1623,16 @@ export default function App() {
                 onReady={handleExcalidrawReady}
                 onChange={exportBoard}
                 renderEmbeddable={renderEmbeddable}
-                colorTheme={scene.theme === "chalk" ? "dark" : "light"}
+                colorTheme={getExcalidrawUiTheme(scene.theme)}
               />
             </div>
+            {mediaPopoverOpen && (
+              <MediaPopover
+                onClose={() => setMediaPopoverOpen(false)}
+                onInsertEmbed={insertEmbed}
+                onUploadVideo={(file) => void uploadLocalVideo(file)}
+              />
+            )}
             <div
               className={`capture-guide ratio-${aspectRatio.replace(":", "-")} ${captureGuideVisible ? "visible" : ""}`}
               aria-hidden={!captureGuideVisible}
@@ -1749,24 +1759,11 @@ export default function App() {
             applyTheme={applyCurrentTheme}
             selectionLabel={selectionLabel}
             selectedEmbed={selectedEmbed}
-            onInsertEmbed={insertEmbed}
             onUpdateEmbed={updateEmbedLink}
-            onUploadVideo={(file) => void uploadLocalVideo(file)}
             onControlVideo={controlLocalVideo}
+            onClose={() => setRightPanelOpen(false)}
           />
         </div>
-        <section className="takes-bar">
-          <div><span className="eyebrow">RECORDINGS</span><strong>录制文件</strong><button className="open-recordings" onClick={() => setRecordingsOpen(true)}>打开文件面板</button></div>
-          <div className="take-list">
-            {takes.length === 0 ? <span className="empty-takes">完成一次录制后，Take 会出现在这里</span> : takes.map((take, index) => (
-              <article className="take" key={take.id}>
-                <div><strong>Take {takes.length - index}</strong><small>{formatTime(take.durationMs)} · {(take.sizeBytes / 1_048_576).toFixed(1)} MB</small></div>
-                <button onClick={() => downloadTake(take, index)}>下载</button>
-                <button className="danger" onClick={() => void removeTake(take)}>删除</button>
-              </article>
-            ))}
-          </div>
-        </section>
         {teleprompterOpen && <TeleprompterWindow script={scene.script} onClose={() => setTeleprompterOpen(false)} />}
         {recordingsOpen && (
           <RecordingsModal

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyThemeToElements, getTheme } from "./themes";
+import { applyThemeToElements, getExcalidrawUiTheme, getTheme } from "./themes";
 
 describe("shape themes", () => {
   it("keeps images intact and transforms shapes", () => {
@@ -10,5 +10,9 @@ describe("shape themes", () => {
     expect(result[1].strokeWidth).toBe(getTheme("marker").strokeWidth);
     expect(result[1].version).toBe(2);
   });
-});
 
+  it("keeps Excalidraw UI light for the custom chalk palette", () => {
+    expect(getTheme("chalk").canvas).toBe("#171918");
+    expect(getExcalidrawUiTheme("chalk")).toBe("light");
+  });
+});

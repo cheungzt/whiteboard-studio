@@ -62,6 +62,11 @@ export const SHAPE_THEMES: ShapeTheme[] = [
 export const getTheme = (id: ShapeThemeId) =>
   SHAPE_THEMES.find((theme) => theme.id === id) ?? SHAPE_THEMES[2];
 
+// TAKE ONE themes already write their final canvas and ink colors. Excalidraw's
+// dark UI theme adds an invert filter to the canvas, which would reverse them a
+// second time and make the live blackboard look gray while recording stays dark.
+export const getExcalidrawUiTheme = (_id: ShapeThemeId): "light" => "light";
+
 export function applyThemeToElements(elements: readonly any[], id: ShapeThemeId) {
   const theme = getTheme(id);
   return elements.map((element) => {
@@ -79,4 +84,3 @@ export function applyThemeToElements(elements: readonly any[], id: ShapeThemeId)
     };
   });
 }
-

@@ -5,6 +5,7 @@ export type FontId =
   | "lxgw-marker"
   | "smiley"
   | "architects"
+  | "excalifont"
   | "permanent-marker"
   | "oswald";
 
