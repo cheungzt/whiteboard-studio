@@ -851,6 +851,7 @@ export default function App() {
   const [captureSizes, setCaptureSizes] = useState(DEFAULT_CAPTURE_SIZES);
   const [cameraScale, setCameraScale] = useState(20);
   const [cameraBorderWidth, setCameraBorderWidth] = useState(8);
+  const [cameraMirrored, setCameraMirrored] = useState(true);
   const [cameraSettingsOpen, setCameraSettingsOpen] = useState(false);
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("content");
@@ -1022,6 +1023,7 @@ export default function App() {
     captureWhiteboard: captureVisibleBoard,
     cameraScale: cameraScale / 100,
     cameraBorderWidth,
+    cameraMirrored,
     sharedScreenStream: screenCaptureStream,
   });
   drawFrameRef.current = recorder.drawFrame;
@@ -1054,7 +1056,7 @@ export default function App() {
       drawFrameRef.current();
     });
     return () => cancelAnimationFrame(frame);
-  }, [aspectRatio, cameraBorderWidth, cameraScale, captureGuideVisible, captureSizes, captureVisibleBoard, theme.canvas]);
+  }, [aspectRatio, cameraBorderWidth, cameraMirrored, cameraScale, captureGuideVisible, captureSizes, captureVisibleBoard, theme.canvas]);
 
   useEffect(() => {
     const resize = (event: PointerEvent) => {
@@ -1689,6 +1691,16 @@ export default function App() {
                         onChange={(event) => setCameraBorderWidth(Number(event.target.value))}
                       />
                     </label>
+                    <button
+                      type="button"
+                      className={`camera-mirror-setting ${cameraMirrored ? "active" : ""}`}
+                      aria-label="镜像摄像头"
+                      aria-pressed={cameraMirrored}
+                      onClick={() => setCameraMirrored((value) => !value)}
+                    >
+                      <span>镜像画面</span>
+                      <b>{cameraMirrored ? "已开启" : "已关闭"}</b>
+                    </button>
                   </div>
                 )}
               </div>
@@ -1705,7 +1717,7 @@ export default function App() {
               />
               <video
                 ref={cameraVideo}
-                className="camera-source-video"
+                className={`camera-source-video ${cameraMirrored ? "mirrored" : ""}`}
                 style={{
                   width: `${aspectRatio === "16:9" ? cameraScale * 9 / 16 : cameraScale}%`,
                   borderWidth: cameraBorderWidth,

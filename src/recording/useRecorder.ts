@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AspectRatio, RecordingStatus, Take } from "../types";
-import { getCenteredSquareCrop } from "./canvasGeometry";
+import { getCenteredSquareCrop, getHorizontalMirrorTransform } from "./canvasGeometry";
 import { transition } from "./stateMachine";
 
 const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
@@ -52,6 +52,7 @@ type RecorderOptions = {
   textBlockGap: number;
   cameraScale: number;
   cameraBorderWidth: number;
+  cameraMirrored: boolean;
   sharedScreenStream?: MediaStream | null;
   captureWhiteboard?: () => void;
 };
@@ -172,8 +173,9 @@ export function useRecorder(options: RecorderOptions) {
         ? getCenteredSquareCrop(video.videoWidth, video.videoHeight)
         : null;
       if (video && crop) {
-        ctx.translate(x + diameter, y);
-        ctx.scale(-1, 1);
+        const mirror = getHorizontalMirrorTransform(diameter, options.cameraMirrored);
+        ctx.translate(x + mirror.translateX, y);
+        ctx.scale(mirror.scaleX, 1);
         ctx.drawImage(
           video,
           crop.x,

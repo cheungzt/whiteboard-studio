@@ -5,6 +5,20 @@ export type SourceCrop = {
   height: number;
 };
 
+export type HorizontalMirrorTransform = {
+  translateX: number;
+  scaleX: 1 | -1;
+};
+
+export function getHorizontalMirrorTransform(
+  width: number,
+  mirrored: boolean,
+): HorizontalMirrorTransform {
+  return mirrored
+    ? { translateX: width, scaleX: -1 }
+    : { translateX: 0, scaleX: 1 };
+}
+
 export function getCenteredSquareCrop(
   sourceWidth: number,
   sourceHeight: number,
