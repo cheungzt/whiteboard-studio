@@ -7,6 +7,7 @@ import {
   type CameraPosition,
 } from "./canvasGeometry";
 import { transition } from "./stateMachine";
+import { wrapTextLines } from "./textLayout";
 
 const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
   "16:9": { width: 1920, height: 1080 },
@@ -33,9 +34,9 @@ function drawMultilineText(
   fontSize: number,
   lineHeight: number,
 ) {
-  const lines = text.split("\n");
+  const lines = wrapTextLines(text, maxWidth, (value) => ctx.measureText(value).width);
   lines.forEach((line, index) => {
-    ctx.fillText(line, x, y + index * fontSize * lineHeight, maxWidth);
+    ctx.fillText(line, x, y + index * fontSize * lineHeight);
   });
   return lines.length ? fontSize + (lines.length - 1) * fontSize * lineHeight : 0;
 }

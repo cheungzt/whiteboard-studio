@@ -432,6 +432,18 @@ button { color: inherit; }
 }
 .camera-position-setting { margin-top: 11px; display: flex; flex-direction: column; gap: 7px; }
 .camera-position-presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.camera-coordinate-controls { display: grid; gap: 8px; padding: 8px 0 2px; }
+.camera-settings-popover .camera-coordinate-controls .range-number-field > span {
+  color: #d7d8d3; font-size: var(--ui-text-caption); font-weight: var(--ui-weight-regular);
+}
+.camera-settings-popover .camera-coordinate-controls .range-number-field > div {
+  grid-template-columns: minmax(0, 1fr) 56px;
+}
+.camera-settings-popover .camera-coordinate-controls input[type="number"] {
+  width: 56px; height: 28px; padding: 3px 5px; color: #fff; background: #ffffff0d;
+  border: 1px solid #ffffff42; border-radius: 4px; font: 500 var(--ui-text-caption)/1 var(--studio-ui-font);
+}
+.camera-settings-popover .camera-coordinate-controls input:disabled { opacity: .48; cursor: not-allowed; }
 .camera-settings-popover .camera-position-presets button {
   min-height: 30px; padding: 5px; border-color: #ffffff2e; background: #ffffff0d;
   color: #e8e9e4; font-weight: var(--ui-weight-regular);

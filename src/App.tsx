@@ -370,6 +370,7 @@ function RangeNumberField({
   min,
   max,
   step,
+  disabled = false,
   onChange,
 }: {
   label: string;
@@ -378,6 +379,7 @@ function RangeNumberField({
   min: number;
   max: number;
   step: number;
+  disabled?: boolean;
   onChange: (value: number) => void;
 }) {
   return (
@@ -391,6 +393,7 @@ function RangeNumberField({
           max={max}
           step={step}
           value={value}
+          disabled={disabled}
           onChange={(event) => onChange(Number(event.target.value))}
         />
         <input
@@ -400,6 +403,7 @@ function RangeNumberField({
           max={max}
           step={step}
           value={value}
+          disabled={disabled}
           onChange={(event) => onChange(Number(event.target.value))}
         />
       </div>
@@ -1919,7 +1923,7 @@ export default function App() {
                       />
                     </label>
                     <div className="camera-position-setting">
-                      <span>头像位置 <b>可直接拖动</b></span>
+                      <span>头像位置 <b>X {cameraPosition.x.toFixed(1)} · Y {cameraPosition.y.toFixed(1)}</b></span>
                       <div className="camera-position-presets">
                         {CAMERA_POSITION_PRESETS.map((preset) => (
                           <button
@@ -1931,6 +1935,30 @@ export default function App() {
                             {preset.label}
                           </button>
                         ))}
+                      </div>
+                      <div className="camera-coordinate-controls">
+                        <RangeNumberField
+                          label="水平 X（%）"
+                          inputLabel="头像水平位置"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={Number(cameraPosition.x.toFixed(1))}
+                          disabled={cameraPositionLocked}
+                          onChange={(value) => setCameraPosition((current) =>
+                            clampCameraPosition({ ...current, x: value }))}
+                        />
+                        <RangeNumberField
+                          label="垂直 Y（%）"
+                          inputLabel="头像垂直位置"
+                          min={0}
+                          max={100}
+                          step={0.5}
+                          value={Number(cameraPosition.y.toFixed(1))}
+                          disabled={cameraPositionLocked}
+                          onChange={(value) => setCameraPosition((current) =>
+                            clampCameraPosition({ ...current, y: value }))}
+                        />
                       </div>
                       <button
                         type="button"
