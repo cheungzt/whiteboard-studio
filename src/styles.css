@@ -57,7 +57,10 @@
   font-family: "Excalifont";
   src: url("/fonts/excalifont/Excalifont-Regular.woff2") format("woff2");
   font-style: normal;
-  font-weight: 400;
+  /* Canvas titles can be rendered at 400 or 700. Declaring the full range
+     keeps the same local face selected instead of falling back during the
+     recording compositor's font matching. */
+  font-weight: 100 900;
   font-display: swap;
 }
 
@@ -406,6 +409,7 @@ button { color: inherit; }
   position: absolute; z-index: 30; right: 8px; top: 8px;
   display: flex; align-items: center; gap: 6px; pointer-events: auto;
 }
+.camera-settings-container { position: relative; }
 .capture-guide-controls button {
   border: 1px solid #ffffff42; background: #111d; color: #fff; border-radius: 4px;
   padding: 6px 8px; font-size: var(--ui-text-caption); font-weight: var(--ui-weight-medium); cursor: pointer;
@@ -433,6 +437,10 @@ button { color: inherit; }
   color: #e8e9e4; font-weight: var(--ui-weight-regular);
 }
 .camera-settings-popover .camera-position-presets button:hover { background: #ffffff1d; }
+.camera-settings-popover .camera-position-lock {
+  width: 100%; min-height: 31px; padding: 5px 7px; border-color: #ffffff42;
+  background: #ffffff0d; color: #e8e9e4; font-weight: var(--ui-weight-medium);
+}
 .camera-settings-popover .camera-mirror-setting {
   width: 100%; min-height: 34px; margin-top: 11px; display: flex; align-items: center;
   justify-content: space-between; padding: 7px 8px; border-color: #ffffff42;
@@ -472,7 +480,11 @@ button { color: inherit; }
 }
 .embed-preview-overlay.dark .embed-preview-card { color: #f5f5ef; background: #242725; border-color: #f5f5ef; }
 .embed-preview-overlay.dark .embed-preview-card small { color: #b8bbb4; }
-.screen-capture-active .capture-output-canvas { opacity: 0; }
+/* Before recording, keep the compositor visible so the framed preview uses
+   the exact same type rendering as the exported take. Once recording starts
+   it is hidden again: the captured tab is then the moving source, and showing
+   it would feed the canvas back into itself frame after frame. */
+.is-recording.screen-capture-active .capture-output-canvas { opacity: 0; }
 .screen-capture-source { position: fixed; width: 1px; height: 1px; left: -10px; top: -10px; opacity: 0; pointer-events: none; }
 .camera-source-video {
   position: absolute; z-index: 0; inset: 0; width: 100%; height: 100%;
@@ -575,6 +587,17 @@ button { color: inherit; }
 .spacing-controls label > span { display: flex; justify-content: space-between; color: #65675f; font-size: var(--ui-text-compact); font-weight: var(--ui-weight-medium); }
 .spacing-controls b { color: #111; font-family: monospace; }
 .spacing-controls input { width: 100%; accent-color: #111; }
+.spacing-controls input[type="number"] {
+  min-height: 34px; border: 1px solid #c9cac2; border-radius: var(--radius-sm);
+  padding: 7px 8px; background: #fff; color: #111; font: inherit;
+}
+.numeric-layout-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.numeric-layout-controls .range-number-field:first-child { grid-column: 1 / -1; }
+.range-number-field { display: flex; flex-direction: column; gap: 5px; }
+.range-number-field > span { color: #65675f; font-size: var(--ui-text-compact); font-weight: var(--ui-weight-medium); }
+.range-number-field > div { display: grid; grid-template-columns: minmax(0, 1fr) 58px; align-items: center; gap: 7px; }
+.range-number-field input[type="range"] { min-width: 0; }
+.range-number-field input[type="number"] { min-width: 0; text-align: right; }
 .theme-grid { display: grid; grid-template-columns: 1fr; gap: 7px; }
 .theme-card { display: grid; grid-template-columns: 78px 1fr; align-items: center; gap: 9px; text-align: left; border: 1px solid #d0d1ca; background: #fff; border-radius: 6px; padding: 7px; cursor: pointer; }
 .theme-card.active { border-color: #111; box-shadow: 0 0 0 2px var(--yellow); }

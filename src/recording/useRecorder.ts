@@ -54,7 +54,12 @@ type RecorderOptions = {
   bodyFont: string;
   titleLineHeight: number;
   bodyLineHeight: number;
-  textBlockGap: number;
+  titleFontSize: number;
+  bodyFontSize: number;
+  titlePositionX: number;
+  titlePositionY: number;
+  bodyPositionX: number;
+  bodyPositionY: number;
   cameraScale: number;
   cameraBorderWidth: number;
   cameraMirrored: boolean;
@@ -132,33 +137,34 @@ export function useRecorder(options: RecorderOptions) {
       ctx.drawImage(board, 0, 0, canvas.width, canvas.height);
     }
 
-    const titleSize = Math.round(canvas.width * 0.045);
-    const bodySize = Math.round(canvas.width * 0.022);
+    const titleSize = Math.round(canvas.width * options.titleFontSize / 100);
+    const bodySize = Math.round(canvas.width * options.bodyFontSize / 100);
     ctx.fillStyle = options.ink;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    const textX = canvas.width * 0.06;
-    const titleY = canvas.height * 0.15;
+    const titleX = canvas.width * options.titlePositionX / 100;
+    const titleY = canvas.height * options.titlePositionY / 100;
     const textWidth = canvas.width * 0.72;
     ctx.font = `700 ${titleSize}px ${options.headlineFont}`;
-    const titleHeight = options.headline
-      ? drawMultilineText(
-          ctx,
-          options.headline,
-          textX,
-          titleY,
-          textWidth,
-          titleSize,
-          options.titleLineHeight,
-        )
-      : 0;
-    const bodyY = titleY + titleHeight + canvas.height * options.textBlockGap / 100;
+    if (options.headline) {
+      drawMultilineText(
+        ctx,
+        options.headline,
+        titleX,
+        titleY,
+        textWidth,
+        titleSize,
+        options.titleLineHeight,
+      );
+    }
+    const bodyX = canvas.width * options.bodyPositionX / 100;
+    const bodyY = canvas.height * options.bodyPositionY / 100;
     ctx.font = `400 ${bodySize}px ${options.bodyFont}`;
     if (options.body) {
       drawMultilineText(
         ctx,
         options.body,
-        textX,
+        bodyX,
         bodyY,
         textWidth,
         bodySize,

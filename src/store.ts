@@ -8,6 +8,12 @@ const TYPOGRAPHY_DEFAULTS = {
   titleLineHeight: 1.05,
   bodyLineHeight: 1.35,
   textBlockGap: 1.5,
+  titleFontSize: 4.5,
+  bodyFontSize: 2.2,
+  titlePositionX: 6,
+  titlePositionY: 15,
+  bodyPositionX: 6,
+  bodyPositionY: 23,
 };
 
 const makeScene = (index: number, projectId: string): Scene => ({

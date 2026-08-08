@@ -6,6 +6,7 @@ export type FontId =
   | "smiley"
   | "architects"
   | "excalifont"
+  | "excalifont-cjk"
   | "permanent-marker"
   | "oswald";
 
@@ -37,6 +38,12 @@ export type Scene = {
   titleLineHeight: number;
   bodyLineHeight: number;
   textBlockGap: number;
+  titleFontSize: number;
+  bodyFontSize: number;
+  titlePositionX: number;
+  titlePositionY: number;
+  bodyPositionX: number;
+  bodyPositionY: number;
   snapshot?: CanvasSnapshot;
 };
 

@@ -23,6 +23,8 @@ export type CameraPlacement = {
   centerYPercent: number;
 };
 
+export type CameraCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
+
 export function getHorizontalMirrorTransform(
   width: number,
   mirrored: boolean,
@@ -49,6 +51,23 @@ export function getCameraPlacement(
     top,
     centerXPercent: canvasWidth > 0 ? (left + diameter / 2) / canvasWidth * 100 : 50,
     centerYPercent: canvasHeight > 0 ? (top + diameter / 2) / canvasHeight * 100 : 50,
+  };
+}
+
+export function getCameraCornerPosition(
+  canvasWidth: number,
+  canvasHeight: number,
+  scale: number,
+  corner: CameraCorner,
+): CameraPosition {
+  const diameter = Math.max(0, Math.min(canvasWidth, canvasHeight) * scale);
+  const insetX = canvasWidth * 0.045;
+  const insetY = canvasHeight * 0.055;
+  const left = corner.endsWith("left") ? insetX : canvasWidth - diameter - insetX;
+  const top = corner.startsWith("top") ? insetY : canvasHeight - diameter - insetY;
+  return {
+    x: canvasWidth > 0 ? (left + diameter / 2) / canvasWidth * 100 : 50,
+    y: canvasHeight > 0 ? (top + diameter / 2) / canvasHeight * 100 : 50,
   };
 }
 

@@ -11,6 +11,12 @@ export const CJK_FONTS: FontChoice[] = [
   { id: "lxgw-wenkai", name: "霞鹜文楷", language: "中文", family: "'LXGW WenKai'" },
   { id: "lxgw-marker", name: "霞鹜漫黑", language: "中文", family: "'LXGW Marker Gothic'" },
   { id: "smiley", name: "得意黑", language: "中文", family: "'Smiley Sans'" },
+  {
+    id: "excalifont-cjk",
+    name: "Excalifont",
+    language: "中文",
+    family: "'Excalifont', 'Xiaolai', 'Segoe UI Emoji'",
+  },
 ];
 
 export const LATIN_FONTS: FontChoice[] = [

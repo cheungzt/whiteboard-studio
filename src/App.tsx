@@ -15,7 +15,12 @@ import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
 import { MediaPopover } from "./MediaPopover";
 import { clipRectToCanvas, type CanvasRect } from "./recording/embedPlaceholder";
-import { getCameraPlacement, type CameraPosition } from "./recording/canvasGeometry";
+import {
+  getCameraCornerPosition,
+  getCameraPlacement,
+  type CameraCorner,
+  type CameraPosition,
+} from "./recording/canvasGeometry";
 import {
   describeEmbed,
   getLocalVideoId,
@@ -122,12 +127,12 @@ const CAMERA_LAYOUT_RATIOS: Record<AspectRatio, { width: number; height: number 
 
 const CAMERA_POSITION_PRESETS: Array<{
   label: string;
-  position: CameraPosition;
+  corner: CameraCorner;
 }> = [
-  { label: "左上", position: { x: 0, y: 0 } },
-  { label: "右上", position: { x: 100, y: 0 } },
-  { label: "左下", position: { x: 0, y: 100 } },
-  { label: "右下", position: { x: 100, y: 100 } },
+  { label: "左上", corner: "top-left" },
+  { label: "右上", corner: "top-right" },
+  { label: "左下", corner: "bottom-left" },
+  { label: "右下", corner: "bottom-right" },
 ];
 
 const WHITEBOARD_FONT_OPTIONS = [
@@ -162,9 +167,9 @@ const WHITEBOARD_FONT_OPTIONS = [
   {
     id: "excalifont",
     name: "Excalifont",
-    language: "English",
+    language: "中文",
     family: FONT_FAMILY.Excalifont,
-    previewFamily: "Excalifont",
+    previewFamily: "'Excalifont', 'Xiaolai', 'Segoe UI Emoji'",
   },
   {
     id: "permanent-marker",
@@ -358,6 +363,50 @@ function FontChoiceGrid({
   );
 }
 
+function RangeNumberField({
+  label,
+  inputLabel,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  inputLabel: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="range-number-field">
+      <span>{label}</span>
+      <div>
+        <input
+          aria-label={`${inputLabel}滑条`}
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(event) => onChange(Number(event.target.value))}
+        />
+        <input
+          aria-label={inputLabel}
+          type="number"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(event) => onChange(Number(event.target.value))}
+        />
+      </div>
+    </label>
+  );
+}
+
 function SceneSidebar({
   projects,
   activeProjectId,
@@ -502,6 +551,9 @@ function Inspector({
   const cjkValue = textTarget === "title" ? scene.titleCjk : scene.bodyCjk;
   const latinValue = textTarget === "title" ? scene.titleLatin : scene.bodyLatin;
   const lineHeight = textTarget === "title" ? scene.titleLineHeight : scene.bodyLineHeight;
+  const fontSize = textTarget === "title" ? scene.titleFontSize : scene.bodyFontSize;
+  const positionX = textTarget === "title" ? scene.titlePositionX : scene.bodyPositionX;
+  const positionY = textTarget === "title" ? scene.titlePositionY : scene.bodyPositionY;
   const selectedLocalVideoId = getLocalVideoId(selectedEmbed?.link);
 
   useEffect(() => {
@@ -631,32 +683,52 @@ function Inspector({
             onChange={(value) => update(textTarget === "title" ? { titleLatin: value } : { bodyLatin: value })}
           />
           <div className="spacing-controls">
-            <label>
-              <span>{textTarget === "title" ? "标题行距" : "正文行距"} <b>{lineHeight.toFixed(2)}×</b></span>
-              <input
-                aria-label={textTarget === "title" ? "标题行距" : "正文行距"}
-                type="range"
-                min={textTarget === "title" ? "0.9" : "1"}
-                max={textTarget === "title" ? "1.8" : "2.2"}
-                step="0.05"
-                value={lineHeight}
-                onChange={(event) => update(textTarget === "title"
-                  ? { titleLineHeight: Number(event.target.value) }
-                  : { bodyLineHeight: Number(event.target.value) })}
+            <RangeNumberField
+              label={textTarget === "title" ? "标题行距" : "正文行距"}
+              inputLabel={textTarget === "title" ? "标题行距" : "正文行距"}
+              min={textTarget === "title" ? 0.9 : 1}
+              max={textTarget === "title" ? 1.8 : 2.2}
+              step={0.05}
+              value={lineHeight}
+              onChange={(value) => update(textTarget === "title"
+                ? { titleLineHeight: value }
+                : { bodyLineHeight: value })}
+            />
+            <div className="numeric-layout-controls">
+              <RangeNumberField
+                label="字号（画面宽度 %）"
+                inputLabel={textTarget === "title" ? "标题字号" : "正文字号"}
+                min={0.5}
+                max={12}
+                step={0.1}
+                value={fontSize}
+                onChange={(value) => update(textTarget === "title"
+                  ? { titleFontSize: value }
+                  : { bodyFontSize: value })}
               />
-            </label>
-            <label>
-              <span>标题与正文间距 <b>{scene.textBlockGap.toFixed(1)}%</b></span>
-              <input
-                aria-label="标题与正文间距"
-                type="range"
-                min="0"
-                max="12"
-                step="0.5"
-                value={scene.textBlockGap}
-                onChange={(event) => update({ textBlockGap: Number(event.target.value) })}
+              <RangeNumberField
+                label="X 位置（%）"
+                inputLabel={textTarget === "title" ? "标题 X 位置" : "正文 X 位置"}
+                min={0}
+                max={100}
+                step={0.5}
+                value={positionX}
+                onChange={(value) => update(textTarget === "title"
+                  ? { titlePositionX: value }
+                  : { bodyPositionX: value })}
               />
-            </label>
+              <RangeNumberField
+                label="Y 位置（%）"
+                inputLabel={textTarget === "title" ? "标题 Y 位置" : "正文 Y 位置"}
+                min={0}
+                max={100}
+                step={0.5}
+                value={positionY}
+                onChange={(value) => update(textTarget === "title"
+                  ? { titlePositionY: value }
+                  : { bodyPositionY: value })}
+              />
+            </div>
           </div>
           <div className="type-preview">
             <span>当前搭配</span>
@@ -880,7 +952,10 @@ export default function App() {
   const [cameraScale, setCameraScale] = useState(20);
   const [cameraBorderWidth, setCameraBorderWidth] = useState(8);
   const [cameraMirrored, setCameraMirrored] = useState(true);
-  const [cameraPosition, setCameraPosition] = useState<CameraPosition>({ x: 90, y: 85 });
+  const [cameraPosition, setCameraPosition] = useState<CameraPosition>(() =>
+    getCameraCornerPosition(16, 9, 0.2, "bottom-right"),
+  );
+  const [cameraPositionLocked, setCameraPositionLocked] = useState(false);
   const [cameraSettingsOpen, setCameraSettingsOpen] = useState(false);
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("content");
@@ -910,6 +985,9 @@ export default function App() {
     stageHeight: number;
   } | null>(null);
   const cameraPositionDragRef = useRef<DOMRect | null>(null);
+  const cameraSettingsRef = useRef<HTMLDivElement>(null);
+  const mediaPopoverRef = useRef<HTMLDivElement>(null);
+  const fontPickerRef = useRef<HTMLDivElement>(null);
   const snapshotKey = useRef("");
   const inspectorSignal = useRef("");
   const theme = getTheme(scene.theme);
@@ -942,6 +1020,16 @@ export default function App() {
       y: Math.min(100 - radiusY, Math.max(radiusY, y)),
     });
   }, [cameraScale]);
+
+  const moveCameraToCorner = useCallback((corner: CameraCorner) => {
+    const ratio = CAMERA_LAYOUT_RATIOS[aspectRatio];
+    setCameraPosition(getCameraCornerPosition(
+      ratio.width,
+      ratio.height,
+      cameraScale / 100,
+      corner,
+    ));
+  }, [aspectRatio, cameraScale]);
 
   useEffect(() => {
     const canvasRoot = document.querySelector<HTMLElement>(".infinite-canvas");
@@ -978,6 +1066,39 @@ export default function App() {
   }, [excalidrawApi, scene.id]);
 
   useEffect(() => setFontPickerOpen(false), [activeId, selectedTextFontFamily]);
+
+  useEffect(() => {
+    if (!mediaPopoverOpen) return;
+    setCameraSettingsOpen(false);
+    setFontPickerOpen(false);
+  }, [mediaPopoverOpen]);
+
+  useEffect(() => {
+    const closeFloatingPanels = (event: PointerEvent) => {
+      if (!(event.target instanceof Node)) return;
+      if (cameraSettingsOpen && !cameraSettingsRef.current?.contains(event.target)) {
+        setCameraSettingsOpen(false);
+      }
+      if (mediaPopoverOpen && !mediaPopoverRef.current?.contains(event.target)) {
+        setMediaPopoverOpen(false);
+      }
+      if (fontPickerOpen && !fontPickerRef.current?.contains(event.target)) {
+        setFontPickerOpen(false);
+      }
+    };
+    const closeWithEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setCameraSettingsOpen(false);
+      setMediaPopoverOpen(false);
+      setFontPickerOpen(false);
+    };
+    document.addEventListener("pointerdown", closeFloatingPanels);
+    document.addEventListener("keydown", closeWithEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeFloatingPanels);
+      document.removeEventListener("keydown", closeWithEscape);
+    };
+  }, [cameraSettingsOpen, fontPickerOpen, mediaPopoverOpen]);
 
   const captureVisibleBoard = useCallback(() => {
     const source = document.querySelector<HTMLCanvasElement>(
@@ -1076,7 +1197,12 @@ export default function App() {
     bodyFont,
     titleLineHeight: scene.titleLineHeight ?? 1.05,
     bodyLineHeight: scene.bodyLineHeight ?? 1.35,
-    textBlockGap: scene.textBlockGap ?? 1.5,
+    titleFontSize: scene.titleFontSize ?? 4.5,
+    bodyFontSize: scene.bodyFontSize ?? 2.2,
+    titlePositionX: scene.titlePositionX ?? 6,
+    titlePositionY: scene.titlePositionY ?? 15,
+    bodyPositionX: scene.bodyPositionX ?? 6,
+    bodyPositionY: scene.bodyPositionY ?? 23,
     captureWhiteboard: captureVisibleBoard,
     cameraScale: cameraScale / 100,
     cameraBorderWidth,
@@ -1713,11 +1839,13 @@ export default function App() {
               />
             </div>
             {mediaPopoverOpen && (
-              <MediaPopover
-                onClose={() => setMediaPopoverOpen(false)}
-                onInsertEmbed={insertEmbed}
-                onUploadVideo={(file) => void uploadLocalVideo(file)}
-              />
+              <div ref={mediaPopoverRef}>
+                <MediaPopover
+                  onClose={() => setMediaPopoverOpen(false)}
+                  onInsertEmbed={insertEmbed}
+                  onUploadVideo={(file) => void uploadLocalVideo(file)}
+                />
+              </div>
             )}
             <div
               className={`capture-guide ratio-${aspectRatio.replace(":", "-")} ${captureGuideVisible ? "visible" : ""}`}
@@ -1745,14 +1873,19 @@ export default function App() {
                 >
                   {captureLocked ? "🔒 构图已锁定" : "锁定构图"}
                 </button>
-                <button
-                  className={`camera-settings-toggle ${cameraSettingsOpen ? "active" : ""}`}
-                  onClick={() => setCameraSettingsOpen((value) => !value)}
-                >
-                  头像设置
-                </button>
-                {cameraSettingsOpen && (
-                  <div className="camera-settings-popover" onPointerDown={(event) => event.stopPropagation()}>
+                <div className="camera-settings-container" ref={cameraSettingsRef}>
+                  <button
+                    className={`camera-settings-toggle ${cameraSettingsOpen ? "active" : ""}`}
+                    onClick={() => {
+                      setCameraSettingsOpen((value) => !value);
+                      setMediaPopoverOpen(false);
+                      setFontPickerOpen(false);
+                    }}
+                  >
+                    头像设置
+                  </button>
+                  {cameraSettingsOpen && (
+                    <div className="camera-settings-popover">
                     {!recorder.mediaStream && (
                       <button
                         type="button"
@@ -1792,12 +1925,21 @@ export default function App() {
                           <button
                             type="button"
                             key={preset.label}
-                            onClick={() => setCameraPosition(clampCameraPosition(preset.position))}
+                            disabled={cameraPositionLocked}
+                            onClick={() => moveCameraToCorner(preset.corner)}
                           >
                             {preset.label}
                           </button>
                         ))}
                       </div>
+                      <button
+                        type="button"
+                        className={`camera-position-lock ${cameraPositionLocked ? "active" : ""}`}
+                        aria-pressed={cameraPositionLocked}
+                        onClick={() => setCameraPositionLocked((locked) => !locked)}
+                      >
+                        {cameraPositionLocked ? "🔒 头像位置已锁定" : "锁定头像位置"}
+                      </button>
                     </div>
                     <button
                       type="button"
@@ -1809,8 +1951,9 @@ export default function App() {
                       <span>镜像画面</span>
                       <b>{cameraMirrored ? "已开启" : "已关闭"}</b>
                     </button>
-                  </div>
-                )}
+                    </div>
+                  )}
+                </div>
               </div>
               <button
                 className="capture-resize-handle"
@@ -1836,7 +1979,7 @@ export default function App() {
                 muted
                 playsInline
               />
-              {recorder.mediaStream && !recordingLocked && (
+              {recorder.mediaStream && !recordingLocked && !cameraPositionLocked && (
                 <button
                   type="button"
                   className="camera-position-handle"
@@ -1930,7 +2073,7 @@ export default function App() {
           />
         )}
         {fontPanelHost && inspectorMode === "text" && createPortal(
-          <div className="canvas-font-fieldset">
+          <div className="canvas-font-fieldset" ref={fontPickerRef}>
             <span className="canvas-font-label">字体</span>
             <button
               type="button"
@@ -1941,6 +2084,8 @@ export default function App() {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setFontMenuPosition({ left: rect.left, top: rect.bottom + 6, width: rect.width });
                 setFontPickerOpen((open) => !open);
+                setCameraSettingsOpen(false);
+                setMediaPopoverOpen(false);
               }}
             >
               {(() => {

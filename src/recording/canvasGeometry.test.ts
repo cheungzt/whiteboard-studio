@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   getCameraPlacement,
+  getCameraCornerPosition,
   getCenteredSquareCrop,
   getHorizontalMirrorTransform,
 } from "./canvasGeometry";
@@ -63,6 +64,15 @@ describe("getCameraPlacement", () => {
       top: 300,
       centerXPercent: 90,
       centerYPercent: 80,
+    });
+  });
+});
+
+describe("getCameraCornerPosition", () => {
+  it("keeps the original recording-safe inset from the right and bottom edges", () => {
+    expect(getCameraCornerPosition(1600, 900, 0.2, "bottom-right")).toEqual({
+      x: 89.875,
+      y: 84.5,
     });
   });
 });
