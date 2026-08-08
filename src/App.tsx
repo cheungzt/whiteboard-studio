@@ -15,6 +15,7 @@ import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
 import { MediaPopover } from "./MediaPopover";
 import { clipRectToCanvas, type CanvasRect } from "./recording/embedPlaceholder";
+import { getCameraPlacement, type CameraPosition } from "./recording/canvasGeometry";
 import {
   describeEmbed,
   getLocalVideoId,
@@ -112,6 +113,22 @@ const DEFAULT_CAPTURE_SIZES: Record<AspectRatio, number> = {
   "3:4": 80,
   "9:16": 80,
 };
+
+const CAMERA_LAYOUT_RATIOS: Record<AspectRatio, { width: number; height: number }> = {
+  "16:9": { width: 16, height: 9 },
+  "3:4": { width: 3, height: 4 },
+  "9:16": { width: 9, height: 16 },
+};
+
+const CAMERA_POSITION_PRESETS: Array<{
+  label: string;
+  position: CameraPosition;
+}> = [
+  { label: "左上", position: { x: 0, y: 0 } },
+  { label: "右上", position: { x: 100, y: 0 } },
+  { label: "左下", position: { x: 0, y: 100 } },
+  { label: "右下", position: { x: 100, y: 100 } },
+];
 
 const WHITEBOARD_FONT_OPTIONS = [
   {
@@ -686,7 +703,14 @@ function TeleprompterWindow({ script, onClose }: { script: string; onClose: () =
   }));
   const [opacity, setOpacity] = useState(0.86);
   const [fontSize, setFontSize] = useState(24);
-  const drag = useRef<{ pointerX: number; pointerY: number; startX: number; startY: number } | null>(null);
+  const drag = useRef<{
+    pointerX: number;
+    pointerY: number;
+    startX: number;
+    startY: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   useEffect(() => {
     const move = (event: PointerEvent) => {
@@ -694,8 +718,8 @@ function TeleprompterWindow({ script, onClose }: { script: string; onClose: () =
       const nextX = drag.current.startX + event.clientX - drag.current.pointerX;
       const nextY = drag.current.startY + event.clientY - drag.current.pointerY;
       setPosition({
-        x: Math.min(Math.max(12, nextX), window.innerWidth - 532),
-        y: Math.min(Math.max(58, nextY), window.innerHeight - 150),
+        x: Math.min(Math.max(12, nextX), window.innerWidth - drag.current.width - 12),
+        y: Math.min(Math.max(58, nextY), window.innerHeight - drag.current.height - 12),
       });
     };
     const stop = () => { drag.current = null; };
@@ -712,11 +736,14 @@ function TeleprompterWindow({ script, onClose }: { script: string; onClose: () =
       <header
         className="teleprompter-handle"
         onPointerDown={(event) => {
+          const rect = event.currentTarget.parentElement?.getBoundingClientRect();
           drag.current = {
             pointerX: event.clientX,
             pointerY: event.clientY,
             startX: position.x,
             startY: position.y,
+            width: rect?.width ?? 520,
+            height: rect?.height ?? 280,
           };
         }}
       >
@@ -738,6 +765,7 @@ function TeleprompterWindow({ script, onClose }: { script: string; onClose: () =
             onChange={(event) => setOpacity(Number(event.target.value))}
           />
         </label>
+        <small className="teleprompter-resize-hint">拖右下角缩放</small>
         <div className="font-size-control">
           <button onClick={() => setFontSize((value) => Math.max(16, value - 2))}>A−</button>
           <button onClick={() => setFontSize((value) => Math.min(42, value + 2))}>A＋</button>
@@ -852,6 +880,7 @@ export default function App() {
   const [cameraScale, setCameraScale] = useState(20);
   const [cameraBorderWidth, setCameraBorderWidth] = useState(8);
   const [cameraMirrored, setCameraMirrored] = useState(true);
+  const [cameraPosition, setCameraPosition] = useState<CameraPosition>({ x: 90, y: 85 });
   const [cameraSettingsOpen, setCameraSettingsOpen] = useState(false);
   const [teleprompterOpen, setTeleprompterOpen] = useState(false);
   const [inspectorMode, setInspectorMode] = useState<InspectorMode>("content");
@@ -880,11 +909,39 @@ export default function App() {
     stageWidth: number;
     stageHeight: number;
   } | null>(null);
+  const cameraPositionDragRef = useRef<DOMRect | null>(null);
   const snapshotKey = useRef("");
   const inspectorSignal = useRef("");
   const theme = getTheme(scene.theme);
   const titleFont = compositeFamily(scene.titleCjk, scene.titleLatin);
   const bodyFont = compositeFamily(scene.bodyCjk, scene.bodyLatin);
+
+  const clampCameraPosition = useCallback((position: CameraPosition) => {
+    const ratio = CAMERA_LAYOUT_RATIOS[aspectRatio];
+    const placement = getCameraPlacement(
+      ratio.width,
+      ratio.height,
+      cameraScale / 100,
+      position,
+    );
+    return {
+      x: placement.centerXPercent,
+      y: placement.centerYPercent,
+    };
+  }, [aspectRatio, cameraScale]);
+
+  const moveCameraToPointer = useCallback((clientX: number, clientY: number, guideRect: DOMRect) => {
+    if (!guideRect.width || !guideRect.height) return;
+    const diameter = Math.min(guideRect.width, guideRect.height) * cameraScale / 100;
+    const radiusX = diameter / 2 / guideRect.width * 100;
+    const radiusY = diameter / 2 / guideRect.height * 100;
+    const x = (clientX - guideRect.left) / guideRect.width * 100;
+    const y = (clientY - guideRect.top) / guideRect.height * 100;
+    setCameraPosition({
+      x: Math.min(100 - radiusX, Math.max(radiusX, x)),
+      y: Math.min(100 - radiusY, Math.max(radiusY, y)),
+    });
+  }, [cameraScale]);
 
   useEffect(() => {
     const canvasRoot = document.querySelector<HTMLElement>(".infinite-canvas");
@@ -1024,6 +1081,7 @@ export default function App() {
     cameraScale: cameraScale / 100,
     cameraBorderWidth,
     cameraMirrored,
+    cameraPosition,
     sharedScreenStream: screenCaptureStream,
   });
   drawFrameRef.current = recorder.drawFrame;
@@ -1056,7 +1114,11 @@ export default function App() {
       drawFrameRef.current();
     });
     return () => cancelAnimationFrame(frame);
-  }, [aspectRatio, cameraBorderWidth, cameraMirrored, cameraScale, captureGuideVisible, captureSizes, captureVisibleBoard, theme.canvas]);
+  }, [aspectRatio, cameraBorderWidth, cameraMirrored, cameraPosition, cameraScale, captureGuideVisible, captureSizes, captureVisibleBoard, theme.canvas]);
+
+  useEffect(() => {
+    setCameraPosition((current) => clampCameraPosition(current));
+  }, [clampCameraPosition]);
 
   useEffect(() => {
     const resize = (event: PointerEvent) => {
@@ -1080,6 +1142,22 @@ export default function App() {
       window.removeEventListener("pointercancel", stop);
     };
   }, []);
+
+  useEffect(() => {
+    const move = (event: PointerEvent) => {
+      if (!cameraPositionDragRef.current) return;
+      moveCameraToPointer(event.clientX, event.clientY, cameraPositionDragRef.current);
+    };
+    const stop = () => { cameraPositionDragRef.current = null; };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+    };
+  }, [moveCameraToPointer]);
 
   const exportBoard = useCallback(
     (elements: readonly any[], appState: any, files: any) => {
@@ -1466,6 +1544,12 @@ export default function App() {
     void recorder.requestDevices();
   }, [recorder.requestDevices]);
 
+  const previewDevices = useCallback(() => {
+    setCaptureGuideVisible(true);
+    setStartAfterDevices(false);
+    void recorder.requestDevices();
+  }, [recorder.requestDevices]);
+
   const startTakeNow = useCallback(() => {
     setCaptureGuideVisible(true);
     lockCaptureViewport();
@@ -1669,6 +1753,16 @@ export default function App() {
                 </button>
                 {cameraSettingsOpen && (
                   <div className="camera-settings-popover" onPointerDown={(event) => event.stopPropagation()}>
+                    {!recorder.mediaStream && (
+                      <button
+                        type="button"
+                        className="camera-preview-setting"
+                        onClick={previewDevices}
+                        disabled={recorder.status === "requesting_permissions"}
+                      >
+                        {recorder.status === "requesting_permissions" ? "正在连接摄像头…" : "开启摄像头预览"}
+                      </button>
+                    )}
                     <label>
                       <span>头像尺寸 <b>{cameraScale}%</b></span>
                       <input
@@ -1691,6 +1785,20 @@ export default function App() {
                         onChange={(event) => setCameraBorderWidth(Number(event.target.value))}
                       />
                     </label>
+                    <div className="camera-position-setting">
+                      <span>头像位置 <b>可直接拖动</b></span>
+                      <div className="camera-position-presets">
+                        {CAMERA_POSITION_PRESETS.map((preset) => (
+                          <button
+                            type="button"
+                            key={preset.label}
+                            onClick={() => setCameraPosition(clampCameraPosition(preset.position))}
+                          >
+                            {preset.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <button
                       type="button"
                       className={`camera-mirror-setting ${cameraMirrored ? "active" : ""}`}
@@ -1721,11 +1829,37 @@ export default function App() {
                 style={{
                   width: `${aspectRatio === "16:9" ? cameraScale * 9 / 16 : cameraScale}%`,
                   borderWidth: cameraBorderWidth,
-                }}
+                  "--camera-x": `${cameraPosition.x}%`,
+                  "--camera-y": `${cameraPosition.y}%`,
+                } as React.CSSProperties}
                 autoPlay
                 muted
                 playsInline
               />
+              {recorder.mediaStream && !recordingLocked && (
+                <button
+                  type="button"
+                  className="camera-position-handle"
+                  aria-label="拖动调整摄像头位置"
+                  title="拖动调整摄像头位置"
+                  style={{
+                    width: `${aspectRatio === "16:9" ? cameraScale * 9 / 16 : cameraScale}%`,
+                    left: `${cameraPosition.x}%`,
+                    top: `${cameraPosition.y}%`,
+                  }}
+                  onPointerDown={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    const guide = event.currentTarget.closest<HTMLElement>(".capture-guide");
+                    if (!guide) return;
+                    const guideRect = guide.getBoundingClientRect();
+                    cameraPositionDragRef.current = guideRect;
+                    moveCameraToPointer(event.clientX, event.clientY, guideRect);
+                  }}
+                >
+                  <span>拖动</span>
+                </button>
+              )}
               {recorder.countdown > 0 && <div className="countdown">{recorder.countdown}</div>}
               {recorder.status === "paused" && <div className="paused-badge">PAUSED</div>}
             </div>
@@ -1738,14 +1872,24 @@ export default function App() {
             <div className="record-dock">
               <div className="timer"><span className={recorder.status === "recording" ? "recording" : ""} /> {formatTime(recorder.elapsedMs)}</div>
               {!recorder.mediaStream ? (
-                <button
-                  className="record"
-                  onClick={requestDevices}
-                  disabled={recorder.status === "requesting_permissions"}
-                  title="首次使用会请求摄像头与麦克风权限"
-                >
-                  <span /> {recorder.status === "requesting_permissions" ? "正在连接设备…" : "开始录制"}
-                </button>
+                <>
+                  <button
+                    className="preview-camera"
+                    onClick={previewDevices}
+                    disabled={recorder.status === "requesting_permissions"}
+                    title="只预览摄像头，不会开始录制"
+                  >
+                    ◉ 测试摄像头
+                  </button>
+                  <button
+                    className="record"
+                    onClick={requestDevices}
+                    disabled={recorder.status === "requesting_permissions"}
+                    title="首次使用会请求摄像头与麦克风权限"
+                  >
+                    <span /> {recorder.status === "requesting_permissions" ? "正在连接设备…" : "开始录制"}
+                  </button>
+                </>
               ) : recorder.status === "recording" ? (
                 <>
                   <button onClick={recorder.pause}>Ⅱ 暂停</button>

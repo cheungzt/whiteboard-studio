@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AspectRatio, RecordingStatus, Take } from "../types";
-import { getCenteredSquareCrop, getHorizontalMirrorTransform } from "./canvasGeometry";
+import {
+  getCameraPlacement,
+  getCenteredSquareCrop,
+  getHorizontalMirrorTransform,
+  type CameraPosition,
+} from "./canvasGeometry";
 import { transition } from "./stateMachine";
 
 const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
@@ -53,6 +58,7 @@ type RecorderOptions = {
   cameraScale: number;
   cameraBorderWidth: number;
   cameraMirrored: boolean;
+  cameraPosition: CameraPosition;
   sharedScreenStream?: MediaStream | null;
   captureWhiteboard?: () => void;
 };
@@ -162,9 +168,15 @@ export function useRecorder(options: RecorderOptions) {
 
     const video = options.cameraVideo.current;
     if (mediaStream) {
-      const diameter = Math.round(Math.min(canvas.width, canvas.height) * options.cameraScale);
-      const x = canvas.width - diameter - canvas.width * 0.045;
-      const y = canvas.height - diameter - canvas.height * 0.055;
+      const placement = getCameraPlacement(
+        canvas.width,
+        canvas.height,
+        options.cameraScale,
+        options.cameraPosition,
+      );
+      const diameter = Math.round(placement.diameter);
+      const x = Math.round(placement.left);
+      const y = Math.round(placement.top);
       ctx.save();
       ctx.beginPath();
       ctx.arc(x + diameter / 2, y + diameter / 2, diameter / 2, 0, Math.PI * 2);

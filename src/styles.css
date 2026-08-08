@@ -422,6 +422,17 @@ button { color: inherit; }
 .camera-settings-popover span { display: flex; justify-content: space-between; font-size: var(--ui-text-caption); }
 .camera-settings-popover b { color: var(--yellow); font-family: monospace; }
 .camera-settings-popover input { width: 100%; accent-color: var(--yellow); }
+.camera-settings-popover .camera-preview-setting {
+  width: 100%; min-height: 34px; margin-bottom: 11px; border-color: #111;
+  background: var(--yellow); color: #111; font-weight: var(--ui-weight-semibold);
+}
+.camera-position-setting { margin-top: 11px; display: flex; flex-direction: column; gap: 7px; }
+.camera-position-presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.camera-settings-popover .camera-position-presets button {
+  min-height: 30px; padding: 5px; border-color: #ffffff2e; background: #ffffff0d;
+  color: #e8e9e4; font-weight: var(--ui-weight-regular);
+}
+.camera-settings-popover .camera-position-presets button:hover { background: #ffffff1d; }
 .camera-settings-popover .camera-mirror-setting {
   width: 100%; min-height: 34px; margin-top: 11px; display: flex; align-items: center;
   justify-content: space-between; padding: 7px 8px; border-color: #ffffff42;
@@ -468,11 +479,22 @@ button { color: inherit; }
   object-fit: cover; opacity: .001; pointer-events: none;
 }
 .screen-capture-active .camera-source-video {
-  z-index: 24; inset: auto 4.5% 5.5% auto; height: auto; aspect-ratio: 1;
+  z-index: 24; inset: auto; left: var(--camera-x); top: var(--camera-y);
+  height: auto; aspect-ratio: 1;
   opacity: 1; object-fit: cover; border-style: solid; border-color: #111;
-  border-radius: 50%; box-sizing: border-box;
+  border-radius: 50%; transform: translate(-50%, -50%); box-sizing: border-box;
 }
-.screen-capture-active .camera-source-video.mirrored { transform: scaleX(-1); }
+.screen-capture-active .camera-source-video.mirrored { transform: translate(-50%, -50%) scaleX(-1); }
+.camera-position-handle {
+  position: absolute; z-index: 31; aspect-ratio: 1; transform: translate(-50%, -50%);
+  display: grid; place-items: end center; padding: 0 0 5px; pointer-events: auto;
+  border: 1px dashed #fff; border-radius: 50%; background: transparent; cursor: move;
+  box-shadow: 0 0 0 1px #1118, inset 0 0 0 1px #1115;
+}
+.camera-position-handle span {
+  padding: 3px 5px; color: #111; background: var(--yellow); border: 1px solid #111;
+  border-radius: 4px; font: 600 9px/1 var(--studio-ui-font); transform: translateY(65%);
+}
 .is-recording.screen-capture-active .capture-guide::after {
   border-color: transparent; outline: 0; box-shadow: none;
 }
@@ -649,7 +671,9 @@ button { color: inherit; }
 .is-recording .capture-guide::after { border-color: #ec4b45; box-shadow: 0 0 0 9999px #0000001f, 0 0 0 2px #ec4b45; }
 
 .teleprompter-window {
-  position: fixed; z-index: 100; width: 520px; max-width: calc(100vw - 24px); color: #fff;
+  position: fixed; z-index: 100; width: 520px; height: 280px;
+  min-width: 340px; min-height: 200px; max-width: calc(100vw - 24px); max-height: calc(100vh - 70px);
+  display: flex; flex-direction: column; resize: both; color: #fff;
   background: #111; border: 1px solid #ffffff33; border-radius: 9px; box-shadow: 0 16px 50px #0007;
   overflow: hidden; backdrop-filter: blur(10px);
 }
@@ -663,10 +687,11 @@ button { color: inherit; }
 .teleprompter-handle strong { font-size: var(--ui-text-compact); font-weight: var(--ui-weight-semibold); }
 .teleprompter-handle small { color: var(--yellow); font-size: var(--ui-text-caption); }
 .teleprompter-handle button { border: 0; background: transparent; color: #fff; font-size: 19px; cursor: pointer; }
-.teleprompter-copy { max-height: 210px; min-height: 82px; padding: 14px 18px; overflow: auto; line-height: 1.6; white-space: pre-wrap; font-weight: 600; }
+.teleprompter-copy { min-height: 0; flex: 1; padding: 14px 18px; overflow: auto; line-height: 1.6; white-space: pre-wrap; font-weight: 600; }
 .teleprompter-window footer { min-height: 38px; padding: 6px 9px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid #ffffff1f; }
 .teleprompter-window footer label { display: flex; align-items: center; gap: 8px; color: #aaa; font-size: var(--ui-text-caption); }
 .teleprompter-window footer input { width: 130px; accent-color: var(--yellow); }
+.teleprompter-resize-hint { color: #777; font-size: 9px; white-space: nowrap; }
 .font-size-control { display: flex; gap: 4px; }
 .font-size-control button { border: 1px solid #ffffff24; background: #ffffff10; color: #fff; border-radius: var(--radius-sm); padding: 4px 7px; font-size: var(--ui-text-caption); cursor: pointer; }
 

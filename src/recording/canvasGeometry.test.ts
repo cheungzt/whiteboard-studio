@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getCenteredSquareCrop, getHorizontalMirrorTransform } from "./canvasGeometry";
+import {
+  getCameraPlacement,
+  getCenteredSquareCrop,
+  getHorizontalMirrorTransform,
+} from "./canvasGeometry";
 
 describe("getCenteredSquareCrop", () => {
   it("center-crops a landscape camera frame without squeezing it", () => {
@@ -37,6 +41,28 @@ describe("getHorizontalMirrorTransform", () => {
     expect(getHorizontalMirrorTransform(240, false)).toEqual({
       translateX: 0,
       scaleX: 1,
+    });
+  });
+});
+
+describe("getCameraPlacement", () => {
+  it("places the camera from normalized coordinates", () => {
+    expect(getCameraPlacement(1000, 500, 0.2, { x: 50, y: 50 })).toEqual({
+      diameter: 100,
+      left: 450,
+      top: 200,
+      centerXPercent: 50,
+      centerYPercent: 50,
+    });
+  });
+
+  it("keeps the full camera circle inside the recorded frame", () => {
+    expect(getCameraPlacement(1000, 500, 0.4, { x: 100, y: 100 })).toEqual({
+      diameter: 200,
+      left: 800,
+      top: 300,
+      centerXPercent: 90,
+      centerYPercent: 80,
     });
   });
 });
