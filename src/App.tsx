@@ -13,6 +13,7 @@ import { useStudioStore } from "./store";
 import { applyThemeToElements, getExcalidrawUiTheme, getTheme, SHAPE_THEMES } from "./themes";
 import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
+import { formatCameraCapture } from "./recording/mediaQuality";
 import { MediaPopover } from "./MediaPopover";
 import { clipRectToCanvas, type CanvasRect } from "./recording/embedPlaceholder";
 import {
@@ -1214,6 +1215,7 @@ export default function App() {
     cameraPosition,
     sharedScreenStream: screenCaptureStream,
   });
+  const cameraCaptureSettings = recorder.mediaStream?.getVideoTracks()[0]?.getSettings();
   drawFrameRef.current = recorder.drawFrame;
 
   const recordingLocked = ["countdown", "recording", "paused", "finalizing"].includes(recorder.status);
@@ -1900,6 +1902,11 @@ export default function App() {
                         {recorder.status === "requesting_permissions" ? "正在连接摄像头…" : "开启摄像头预览"}
                       </button>
                     )}
+                    <div className="camera-quality-readout" aria-live="polite">
+                      <span>实际采集</span>
+                      <b>{formatCameraCapture(cameraCaptureSettings)}</b>
+                      <small>最高质量 · 1080p 输出 · 24 Mbps</small>
+                    </div>
                     <label>
                       <span>头像尺寸 <b>{cameraScale}%</b></span>
                       <input

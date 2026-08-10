@@ -430,6 +430,21 @@ button { color: inherit; }
   width: 100%; min-height: 34px; margin-bottom: 11px; border-color: #111;
   background: var(--yellow); color: #111; font-weight: var(--ui-weight-semibold);
 }
+.camera-quality-readout {
+  display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 8px;
+  margin-bottom: 11px; padding: 8px; border: 1px solid #ffffff24; border-radius: 5px;
+  background: #ffffff0b;
+}
+.camera-settings-popover .camera-quality-readout > span {
+  color: #bfc0bc; font-size: var(--ui-text-caption); white-space: nowrap;
+}
+.camera-settings-popover .camera-quality-readout > b {
+  color: #fff; font: 600 var(--ui-text-caption)/1.25 var(--studio-ui-font); text-align: right;
+}
+.camera-quality-readout small {
+  grid-column: 1 / -1; color: var(--yellow);
+  font: 500 10px/1.3 var(--studio-ui-font); letter-spacing: .01em;
+}
 .camera-position-setting { margin-top: 11px; display: flex; flex-direction: column; gap: 7px; }
 .camera-position-presets { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
 .camera-coordinate-controls { display: grid; gap: 8px; padding: 8px 0 2px; }

@@ -8,6 +8,11 @@ import {
 } from "./canvasGeometry";
 import { transition } from "./stateMachine";
 import { wrapTextLines } from "./textLayout";
+import {
+  createHighQualityRecorderOptions,
+  HIGH_QUALITY_CAMERA_PROFILES,
+  HIGH_QUALITY_FRAME_RATE,
+} from "./mediaQuality";
 
 const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
   "16:9": { width: 1920, height: 1080 },
@@ -96,10 +101,27 @@ export function useRecorder(options: RecorderOptions) {
     try {
       move("REQUEST");
       setError("");
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: "user" },
-        audio: { echoCancellation: true, noiseSuppression: true },
-      });
+      let stream: MediaStream | null = null;
+      let lastError: unknown;
+      for (const video of HIGH_QUALITY_CAMERA_PROFILES) {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video,
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+          break;
+        } catch (cause) {
+          lastError = cause;
+          if (cause instanceof DOMException && cause.name === "NotAllowedError") throw cause;
+        }
+      }
+      if (!stream) throw lastError;
+      const cameraTrack = stream.getVideoTracks()[0];
+      if (cameraTrack && "contentHint" in cameraTrack) cameraTrack.contentHint = "detail";
       setMediaStream(stream);
       if (options.cameraVideo.current) {
         options.cameraVideo.current.srcObject = stream;
@@ -130,6 +152,8 @@ export function useRecorder(options: RecorderOptions) {
     }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
     ctx.fillStyle = options.background;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -286,7 +310,9 @@ export function useRecorder(options: RecorderOptions) {
     }
     setCountdown(0);
     drawFrame();
-    const canvasStream = options.outputCanvas.current.captureStream(30);
+    const canvasStream = options.outputCanvas.current.captureStream(HIGH_QUALITY_FRAME_RATE);
+    const canvasVideoTrack = canvasStream.getVideoTracks()[0];
+    if (canvasVideoTrack && "contentHint" in canvasVideoTrack) canvasVideoTrack.contentHint = "detail";
     const audioTracks = [
       ...mediaStream.getAudioTracks(),
       ...(options.sharedScreenStream?.getAudioTracks() ?? []),
@@ -308,7 +334,7 @@ export function useRecorder(options: RecorderOptions) {
       ...recordingAudioTracks,
     ]);
     const mimeType = supportedMime();
-    const recorder = new MediaRecorder(combined, mimeType ? { mimeType, videoBitsPerSecond: 6_000_000 } : undefined);
+    const recorder = new MediaRecorder(combined, createHighQualityRecorderOptions(mimeType));
     recorderRef.current = recorder;
     chunksRef.current = [];
     recorder.ondataavailable = (event) => {
