@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createHighQualityRecorderOptions,
   formatCameraCapture,
+  getHighQualityCameraProfiles,
   HIGH_QUALITY_CAMERA_PROFILES,
 } from "./mediaQuality";
 
@@ -28,6 +29,14 @@ describe("high quality camera capture", () => {
       width: { ideal: 1920, min: 1280 },
       height: { ideal: 1080, min: 720 },
       frameRate: { ideal: 30, min: 24 },
+    });
+  });
+
+  it("can request the rear camera without lowering the capture target", () => {
+    expect(getHighQualityCameraProfiles("environment")[0]).toMatchObject({
+      width: { ideal: 1920 },
+      height: { ideal: 1080 },
+      facingMode: "environment",
     });
   });
 

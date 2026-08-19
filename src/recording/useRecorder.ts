@@ -10,6 +10,7 @@ import { transition } from "./stateMachine";
 import { wrapTextLines } from "./textLayout";
 import {
   createHighQualityRecorderOptions,
+  getSupportedRecordingMime,
   HIGH_QUALITY_CAMERA_PROFILES,
   HIGH_QUALITY_FRAME_RATE,
 } from "./mediaQuality";
@@ -19,16 +20,6 @@ const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
   "3:4": { width: 1080, height: 1440 },
   "9:16": { width: 1080, height: 1920 },
 };
-
-function supportedMime() {
-  const candidates = [
-    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
-    "video/webm;codecs=vp9,opus",
-    "video/webm;codecs=vp8,opus",
-    "video/webm",
-  ];
-  return candidates.find((mime) => MediaRecorder.isTypeSupported(mime)) ?? "";
-}
 
 function drawMultilineText(
   ctx: CanvasRenderingContext2D,
@@ -333,7 +324,7 @@ export function useRecorder(options: RecorderOptions) {
       ...canvasStream.getVideoTracks(),
       ...recordingAudioTracks,
     ]);
-    const mimeType = supportedMime();
+    const mimeType = getSupportedRecordingMime();
     const recorder = new MediaRecorder(combined, createHighQualityRecorderOptions(mimeType));
     recorderRef.current = recorder;
     chunksRef.current = [];
