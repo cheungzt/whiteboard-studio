@@ -16,8 +16,6 @@ export function toMobileRecordingMeta(take: Take, mediaId: string): MobileRecord
   };
 }
 
-export function getBeautyFilter(smoothing: number, brightness: number) {
-  const blur = Math.max(0, smoothing) * 0.45;
-  const light = 1 + Math.max(0, brightness) / 100;
-  return `blur(${blur.toFixed(2)}px) brightness(${light.toFixed(2)}) saturate(1.04)`;
+export function getMobileRecordingStream(stream: MediaStream) {
+  return stream;
 }

@@ -7,7 +7,7 @@ import {
   saveMobileRecording,
 } from "./db";
 import type { Take } from "./types";
-import { getBeautyFilter, type MobileRecordingMeta } from "./mobileRecording";
+import { getMobileRecordingStream, type MobileRecordingMeta } from "./mobileRecording";
 import {
   createHighQualityRecorderOptions,
   formatCameraCapture,
@@ -74,9 +74,6 @@ export default function MobileApp() {
   const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
   const [playback, setPlayback] = useState<{ id: string; url: string; blob: Blob } | null>(null);
-  const [beautyOpen, setBeautyOpen] = useState(false);
-  const [smoothing, setSmoothing] = useState(0);
-  const [brightness, setBrightness] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
   const playbackVideoRef = useRef<HTMLVideoElement>(null);
   const promptRef = useRef<HTMLDivElement>(null);
@@ -86,8 +83,6 @@ export default function MobileApp() {
   const startedAtRef = useRef(0);
   const scrollFrameRef = useRef(0);
   const scrollTimeRef = useRef(0);
-  const beautyFrameRef = useRef(0);
-  const beautyCanvasStreamRef = useRef<MediaStream | null>(null);
   const prompterRef = useRef<HTMLElement>(null);
   const prompterDragRef = useRef<{ pointerX: number; pointerY: number; x: number; y: number } | null>(null);
 
@@ -124,37 +119,6 @@ export default function MobileApp() {
     setRecordingsOpen(false);
     setStatus((current) => current === "complete" ? "preview" : current);
   }, [releasePlayback]);
-
-  const createBeautyRecordingStream = useCallback((cameraStream: MediaStream) => {
-    if (!smoothing && !brightness) return cameraStream;
-    const video = videoRef.current;
-    if (!video || video.readyState < 2) return cameraStream;
-    const settings = cameraStream.getVideoTracks()[0]?.getSettings();
-    const canvas = document.createElement("canvas");
-    canvas.width = settings.width ?? video.videoWidth ?? 1280;
-    canvas.height = settings.height ?? video.videoHeight ?? 720;
-    const context = canvas.getContext("2d", { alpha: false });
-    if (!context) return cameraStream;
-    const render = () => {
-      context.save();
-      context.filter = getBeautyFilter(smoothing, brightness);
-      context.drawImage(video, 0, 0, canvas.width, canvas.height);
-      context.restore();
-      beautyFrameRef.current = requestAnimationFrame(render);
-    };
-    render();
-    const canvasStream = canvas.captureStream(30);
-    const videoTrack = canvasStream.getVideoTracks()[0];
-    if (videoTrack && "contentHint" in videoTrack) videoTrack.contentHint = "motion";
-    beautyCanvasStreamRef.current = canvasStream;
-    return new MediaStream([...canvasStream.getVideoTracks(), ...cameraStream.getAudioTracks()]);
-  }, [brightness, smoothing]);
-
-  const stopBeautyPipeline = useCallback(() => {
-    cancelAnimationFrame(beautyFrameRef.current);
-    beautyCanvasStreamRef.current?.getVideoTracks().forEach((track) => track.stop());
-    beautyCanvasStreamRef.current = null;
-  }, []);
 
   const openCamera = useCallback(async (nextFacingMode = facingMode) => {
     setError("");
@@ -205,7 +169,7 @@ export default function MobileApp() {
       return;
     }
     closeRecordings();
-    const recordingStream = createBeautyRecordingStream(activeStream);
+    const recordingStream = getMobileRecordingStream(activeStream);
     const mimeType = getSupportedRecordingMime();
     let recorder: MediaRecorder;
     try {
@@ -219,7 +183,6 @@ export default function MobileApp() {
       if (event.data.size) chunksRef.current.push(event.data);
     };
     recorder.onstop = () => {
-      stopBeautyPipeline();
       const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "video/webm" });
       chunksRef.current = [];
       recorderRef.current = null;
@@ -245,7 +208,6 @@ export default function MobileApp() {
       });
     };
     recorder.onerror = () => {
-      stopBeautyPipeline();
       window.clearInterval(timerRef.current);
       setError("录制被浏览器中断，请保留页面并重新尝试。");
     };
@@ -254,9 +216,8 @@ export default function MobileApp() {
     timerRef.current = window.setInterval(() => setElapsedMs(Date.now() - startedAtRef.current), 200);
     recorder.start(1000);
     setEditingScript(false);
-    setBeautyOpen(false);
     setStatus("recording");
-  }, [closeRecordings, createBeautyRecordingStream, stopBeautyPipeline, stream]);
+  }, [closeRecordings, stream]);
 
   const stopRecording = useCallback(() => {
     window.clearInterval(timerRef.current);
@@ -363,20 +324,16 @@ export default function MobileApp() {
   useEffect(() => () => {
     window.clearInterval(timerRef.current);
     cancelAnimationFrame(scrollFrameRef.current);
-    stopBeautyPipeline();
     stopStream(stream);
-  }, [stopBeautyPipeline, stopStream, stream]);
+  }, [stopStream, stream]);
 
   const settings = stream?.getVideoTracks()[0]?.getSettings();
   const selectedRecording = recordings.find((recording) => recording.id === selectedRecordingId);
-  const beautyActive = smoothing > 0 || brightness > 0;
-
   return (
     <main className="mobile-studio">
       <video
         ref={videoRef}
         className={`mobile-camera ${mirrored && facingMode === "user" ? "mirrored" : ""}`}
-        style={{ filter: beautyActive ? getBeautyFilter(smoothing, brightness) : undefined }}
         autoPlay
         muted
         playsInline
@@ -461,19 +418,6 @@ export default function MobileApp() {
         </section>}
 
       {error && <div className="mobile-studio-error">{error}</div>}
-
-      <div className="mobile-beauty-control">
-        <button className={beautyActive ? "active" : ""} disabled={status === "recording" || status === "saving"} onClick={() => setBeautyOpen((value) => !value)}>美颜</button>
-        {beautyOpen && (
-          <div className="mobile-beauty-panel">
-            <header><strong>轻美颜</strong><small>效果会录入视频</small></header>
-            <label>磨皮 <b>{smoothing}</b><input type="range" min="0" max="3" step="1" value={smoothing} onChange={(event) => setSmoothing(Number(event.target.value))} /></label>
-            <label>提亮 <b>{brightness}%</b><input type="range" min="0" max="15" step="1" value={brightness} onChange={(event) => setBrightness(Number(event.target.value))} /></label>
-            <div className="mobile-face-slimming-note"><span>瘦脸</span><small>需要人脸关键点模型，暂未开启</small></div>
-            <p>美颜会增加手机处理量；如果掉帧，把磨皮调回 0。</p>
-          </div>
-        )}
-      </div>
 
       <div className="mobile-studio-controls">
         <button onClick={() => setMirrored((value) => !value)} disabled={facingMode === "environment"}>镜像</button>

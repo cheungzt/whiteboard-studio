@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getBeautyFilter, toMobileRecordingMeta } from "./mobileRecording";
+import { getMobileRecordingStream, toMobileRecordingMeta } from "./mobileRecording";
 
 describe("mobile recording memory model", () => {
   it("keeps video blobs out of the recording list metadata", () => {
@@ -25,7 +25,9 @@ describe("mobile recording memory model", () => {
     expect(meta).not.toHaveProperty("blob");
   });
 
-  it("builds a bounded lightweight beauty filter", () => {
-    expect(getBeautyFilter(2, 8)).toBe("blur(0.90px) brightness(1.08) saturate(1.04)");
+  it("records the native camera stream without a frame-wide blur pipeline", () => {
+    const cameraStream = {} as MediaStream;
+    expect(getMobileRecordingStream(cameraStream)).toBe(cameraStream);
   });
+
 });

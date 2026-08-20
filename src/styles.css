@@ -259,29 +259,6 @@ button { color: inherit; }
   color: #fff; border: 1px solid #ff8d87; border-radius: 10px; background: #9d2724e8;
   font-size: 12px; line-height: 1.45; text-align: center;
 }
-.mobile-beauty-control {
-  position: absolute; z-index: 6; right: 14px; bottom: max(142px, calc(env(safe-area-inset-bottom) + 132px));
-}
-.mobile-beauty-control > button {
-  min-height: 34px; padding: 7px 12px; color: #fff; border: 1px solid #ffffff35;
-  border-radius: 999px; background: #111d; font-size: 11px; font-weight: 650; backdrop-filter: blur(10px);
-}
-.mobile-beauty-control > button.active { color: #111; border-color: var(--yellow); background: var(--yellow); }
-.mobile-beauty-control > button:disabled { opacity: .48; }
-.mobile-beauty-panel {
-  position: absolute; right: 0; bottom: 42px; width: min(260px, calc(100vw - 28px)); padding: 12px;
-  display: grid; gap: 10px; border: 1px solid #ffffff30; border-radius: 12px;
-  background: #121310f2; box-shadow: 0 14px 36px #0009; backdrop-filter: blur(14px);
-}
-.mobile-beauty-panel header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
-.mobile-beauty-panel header strong { font-size: 13px; }
-.mobile-beauty-panel header small { color: var(--yellow); font-size: 9px; }
-.mobile-beauty-panel label { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; color: #d0d1cc; font-size: 10px; }
-.mobile-beauty-panel label b { color: #fff; font-size: 10px; }
-.mobile-beauty-panel input { grid-column: 1 / -1; width: 100%; accent-color: var(--yellow); }
-.mobile-face-slimming-note { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #777a74; font-size: 10px; }
-.mobile-face-slimming-note small { font-size: 9px; }
-.mobile-beauty-panel p { margin: 0; color: #8f918b; font-size: 9px; line-height: 1.4; }
 .mobile-studio-controls {
   position: absolute; z-index: 5; left: 50%; bottom: max(43px, calc(env(safe-area-inset-bottom) + 34px));
   transform: translateX(-50%); display: grid; grid-template-columns: 58px 76px 58px;
