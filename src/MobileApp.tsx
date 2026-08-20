@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { deleteTake, loadTakes, saveTake } from "./db";
+import {
+  deleteMobileRecording,
+  loadMobileRecordingBlob,
+  loadMobileRecordings,
+  migrateLegacyMobileRecordings,
+  saveMobileRecording,
+} from "./db";
 import type { Take } from "./types";
+import { getBeautyFilter, type MobileRecordingMeta } from "./mobileRecording";
 import {
   createHighQualityRecorderOptions,
   formatCameraCapture,
@@ -9,13 +16,12 @@ import {
   type CameraFacingMode,
 } from "./recording/mediaQuality";
 
-type MobileRecordingStatus = "idle" | "preview" | "recording" | "complete";
+type MobileRecordingStatus = "idle" | "preview" | "recording" | "saving" | "complete";
 
 const SCRIPT_KEY = "take-one-mobile-script";
 const PROMPTER_SETTINGS_KEY = "take-one-mobile-prompter-settings";
 const MOBILE_SCENE_ID = "__mobile_camera__";
 
-type MobileRecording = Take & { url: string };
 type PrompterSettings = {
   opacity: number;
   width: number;
@@ -60,13 +66,19 @@ export default function MobileApp() {
   const [speed, setSpeed] = useState(28);
   const [prompterSettings, setPrompterSettings] = useState(loadPrompterSettings);
   const [prompterSettingsOpen, setPrompterSettingsOpen] = useState(false);
+  const [prompterCollapsed, setPrompterCollapsed] = useState(false);
   const [scrolling, setScrolling] = useState(false);
   const [elapsedMs, setElapsedMs] = useState(0);
   const [error, setError] = useState("");
-  const [recordings, setRecordings] = useState<MobileRecording[]>([]);
+  const [recordings, setRecordings] = useState<MobileRecordingMeta[]>([]);
   const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [selectedRecordingId, setSelectedRecordingId] = useState<string | null>(null);
+  const [playback, setPlayback] = useState<{ id: string; url: string; blob: Blob } | null>(null);
+  const [beautyOpen, setBeautyOpen] = useState(false);
+  const [smoothing, setSmoothing] = useState(0);
+  const [brightness, setBrightness] = useState(0);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playbackVideoRef = useRef<HTMLVideoElement>(null);
   const promptRef = useRef<HTMLDivElement>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -74,6 +86,8 @@ export default function MobileApp() {
   const startedAtRef = useRef(0);
   const scrollFrameRef = useRef(0);
   const scrollTimeRef = useRef(0);
+  const beautyFrameRef = useRef(0);
+  const beautyCanvasStreamRef = useRef<MediaStream | null>(null);
   const prompterRef = useRef<HTMLElement>(null);
   const prompterDragRef = useRef<{ pointerX: number; pointerY: number; x: number; y: number } | null>(null);
 
@@ -84,6 +98,62 @@ export default function MobileApp() {
 
   const stopStream = useCallback((target: MediaStream | null) => {
     target?.getTracks().forEach((track) => track.stop());
+  }, []);
+
+  const collapsePrompter = useCallback(() => {
+    setScrolling(false);
+    setPrompterSettingsOpen(false);
+    setPrompterCollapsed(true);
+  }, []);
+
+  const releasePlayback = useCallback(() => {
+    playbackVideoRef.current?.pause();
+    if (playbackVideoRef.current) {
+      playbackVideoRef.current.removeAttribute("src");
+      playbackVideoRef.current.load();
+    }
+    setPlayback((current) => {
+      if (current) URL.revokeObjectURL(current.url);
+      return null;
+    });
+    setSelectedRecordingId(null);
+  }, []);
+
+  const closeRecordings = useCallback(() => {
+    releasePlayback();
+    setRecordingsOpen(false);
+    setStatus((current) => current === "complete" ? "preview" : current);
+  }, [releasePlayback]);
+
+  const createBeautyRecordingStream = useCallback((cameraStream: MediaStream) => {
+    if (!smoothing && !brightness) return cameraStream;
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) return cameraStream;
+    const settings = cameraStream.getVideoTracks()[0]?.getSettings();
+    const canvas = document.createElement("canvas");
+    canvas.width = settings.width ?? video.videoWidth ?? 1280;
+    canvas.height = settings.height ?? video.videoHeight ?? 720;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) return cameraStream;
+    const render = () => {
+      context.save();
+      context.filter = getBeautyFilter(smoothing, brightness);
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      context.restore();
+      beautyFrameRef.current = requestAnimationFrame(render);
+    };
+    render();
+    const canvasStream = canvas.captureStream(30);
+    const videoTrack = canvasStream.getVideoTracks()[0];
+    if (videoTrack && "contentHint" in videoTrack) videoTrack.contentHint = "motion";
+    beautyCanvasStreamRef.current = canvasStream;
+    return new MediaStream([...canvasStream.getVideoTracks(), ...cameraStream.getAudioTracks()]);
+  }, [brightness, smoothing]);
+
+  const stopBeautyPipeline = useCallback(() => {
+    cancelAnimationFrame(beautyFrameRef.current);
+    beautyCanvasStreamRef.current?.getVideoTracks().forEach((track) => track.stop());
+    beautyCanvasStreamRef.current = null;
   }, []);
 
   const openCamera = useCallback(async (nextFacingMode = facingMode) => {
@@ -128,17 +198,20 @@ export default function MobileApp() {
   }, [facingMode, openCamera]);
 
   const startRecording = useCallback(async () => {
-    const activeStream = stream ?? await openCamera();
+    const activeStream = stream;
     if (!activeStream || typeof MediaRecorder === "undefined") {
+      if (!activeStream) setError("请先测试摄像头，确认画面后再开始录制。");
       if (typeof MediaRecorder === "undefined") setError("当前浏览器不支持网页录制，请使用最新版 Safari 或 Chrome。");
       return;
     }
+    closeRecordings();
+    const recordingStream = createBeautyRecordingStream(activeStream);
     const mimeType = getSupportedRecordingMime();
     let recorder: MediaRecorder;
     try {
-      recorder = new MediaRecorder(activeStream, createHighQualityRecorderOptions(mimeType));
+      recorder = new MediaRecorder(recordingStream, createHighQualityRecorderOptions(mimeType));
     } catch {
-      recorder = new MediaRecorder(activeStream, mimeType ? { mimeType } : undefined);
+      recorder = new MediaRecorder(recordingStream, mimeType ? { mimeType } : undefined);
     }
     recorderRef.current = recorder;
     chunksRef.current = [];
@@ -146,7 +219,10 @@ export default function MobileApp() {
       if (event.data.size) chunksRef.current.push(event.data);
     };
     recorder.onstop = () => {
+      stopBeautyPipeline();
       const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "video/webm" });
+      chunksRef.current = [];
+      recorderRef.current = null;
       const durationMs = Date.now() - startedAtRef.current;
       const take: Take = {
         id: crypto.randomUUID(),
@@ -157,15 +233,19 @@ export default function MobileApp() {
         sizeBytes: blob.size,
         blob,
       };
-      void saveTake(take).then(() => {
-        const recording = { ...take, url: URL.createObjectURL(blob) };
+      void saveMobileRecording(take).then((recording) => {
         setRecordings((current) => [recording, ...current]);
         setSelectedRecordingId(take.id);
+        setPlayback({ id: take.id, url: URL.createObjectURL(blob), blob });
         setRecordingsOpen(true);
         setStatus("complete");
-      }).catch(() => setError("视频已录制，但无法保存到浏览器本地存储。"));
+      }).catch(() => {
+        setStatus("preview");
+        setError("视频已录制，但无法保存到浏览器本地存储。");
+      });
     };
     recorder.onerror = () => {
+      stopBeautyPipeline();
       window.clearInterval(timerRef.current);
       setError("录制被浏览器中断，请保留页面并重新尝试。");
     };
@@ -174,37 +254,58 @@ export default function MobileApp() {
     timerRef.current = window.setInterval(() => setElapsedMs(Date.now() - startedAtRef.current), 200);
     recorder.start(1000);
     setEditingScript(false);
+    setBeautyOpen(false);
     setStatus("recording");
-  }, [openCamera, stream]);
+  }, [closeRecordings, createBeautyRecordingStream, stopBeautyPipeline, stream]);
 
   const stopRecording = useCallback(() => {
     window.clearInterval(timerRef.current);
     setScrolling(false);
+    setStatus("saving");
     recorderRef.current?.stop();
   }, []);
 
-  const downloadRecording = useCallback(async (recording: MobileRecording) => {
-    const extension = fileExtension(recording.blob.type);
-    const file = new File([recording.blob], `take-one-${new Date(recording.createdAt).toISOString().replace(/[:.]/g, "-")}.${extension}`, {
-      type: recording.blob.type,
+  const openRecording = useCallback(async (recording: MobileRecordingMeta) => {
+    if (playback?.id === recording.id) return;
+    releasePlayback();
+    const blob = await loadMobileRecordingBlob(recording);
+    if (!blob) {
+      setError("找不到这条视频文件，它可能已被浏览器清理。");
+      return;
+    }
+    setSelectedRecordingId(recording.id);
+    setPlayback({ id: recording.id, url: URL.createObjectURL(blob), blob });
+  }, [playback?.id, releasePlayback]);
+
+  const downloadRecording = useCallback(async (recording: MobileRecordingMeta) => {
+    const blob = playback?.id === recording.id ? playback.blob : await loadMobileRecordingBlob(recording);
+    if (!blob) {
+      setError("找不到这条视频文件，它可能已被浏览器清理。");
+      return;
+    }
+    const extension = fileExtension(blob.type);
+    const file = new File([blob], `take-one-${new Date(recording.createdAt).toISOString().replace(/[:.]/g, "-")}.${extension}`, {
+      type: blob.type,
     });
     if (navigator.canShare?.({ files: [file] })) {
       await navigator.share({ files: [file], title: "TAKE ONE" }).catch(() => undefined);
       return;
     }
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.href = recording.url;
+    link.href = url;
     link.download = file.name;
     link.click();
-  }, []);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1_000);
+  }, [playback]);
 
-  const removeRecording = useCallback(async (recording: MobileRecording) => {
+  const removeRecording = useCallback(async (recording: MobileRecordingMeta) => {
     if (!window.confirm("删除这条录制？删除后无法恢复。")) return;
-    await deleteTake(recording.id);
-    URL.revokeObjectURL(recording.url);
+    if (playback?.id === recording.id) releasePlayback();
+    await deleteMobileRecording(recording);
     setRecordings((current) => current.filter((item) => item.id !== recording.id));
     setSelectedRecordingId((current) => current === recording.id ? null : current);
-  }, []);
+  }, [playback?.id, releasePlayback]);
 
   useEffect(() => {
     localStorage.setItem(SCRIPT_KEY, script);
@@ -216,9 +317,9 @@ export default function MobileApp() {
 
   useEffect(() => {
     let cancelled = false;
-    void loadTakes(MOBILE_SCENE_ID).then((takes) => {
+    void migrateLegacyMobileRecordings(MOBILE_SCENE_ID).then(loadMobileRecordings).then((items) => {
       if (cancelled) return;
-      setRecordings(takes.map((take) => ({ ...take, url: URL.createObjectURL(take.blob) })));
+      setRecordings(items);
     });
     return () => { cancelled = true; };
   }, []);
@@ -262,17 +363,20 @@ export default function MobileApp() {
   useEffect(() => () => {
     window.clearInterval(timerRef.current);
     cancelAnimationFrame(scrollFrameRef.current);
+    stopBeautyPipeline();
     stopStream(stream);
-  }, [stopStream, stream]);
+  }, [stopBeautyPipeline, stopStream, stream]);
 
   const settings = stream?.getVideoTracks()[0]?.getSettings();
-  const selectedRecording = recordings.find((recording) => recording.id === selectedRecordingId) ?? recordings[0];
+  const selectedRecording = recordings.find((recording) => recording.id === selectedRecordingId);
+  const beautyActive = smoothing > 0 || brightness > 0;
 
   return (
     <main className="mobile-studio">
       <video
         ref={videoRef}
         className={`mobile-camera ${mirrored && facingMode === "user" ? "mirrored" : ""}`}
+        style={{ filter: beautyActive ? getBeautyFilter(smoothing, brightness) : undefined }}
         autoPlay
         muted
         playsInline
@@ -283,21 +387,30 @@ export default function MobileApp() {
         <strong>TAKE ONE</strong>
         <div>
           <span>{formatCameraCapture(settings)}</span>
-          <button onClick={() => setRecordingsOpen(true)}>录制 {recordings.length}</button>
+          <button disabled={status === "recording" || status === "saving"} onClick={() => setRecordingsOpen(true)}>录制 {recordings.length}</button>
         </div>
       </header>
 
-      <section
-        ref={prompterRef}
-        className={`mobile-teleprompter ${editingScript ? "editing" : ""}`}
-        style={{
-          left: `${prompterSettings.x}%`,
-          top: `${prompterSettings.y}%`,
-          width: `${prompterSettings.width}%`,
-          height: `${prompterSettings.height}dvh`,
-          opacity: prompterSettings.opacity / 100,
-        }}
-      >
+      {prompterCollapsed ? (
+        <button
+          className="mobile-prompter-restore"
+          onClick={() => setPrompterCollapsed(false)}
+          aria-label="显示提词器"
+          aria-expanded="false"
+        >
+          <span>▤</span> 显示提词器
+        </button>
+      ) : <section
+          ref={prompterRef}
+          className={`mobile-teleprompter ${editingScript ? "editing" : ""}`}
+          style={{
+            left: `${prompterSettings.x}%`,
+            top: `${prompterSettings.y}%`,
+            width: `${prompterSettings.width}%`,
+            height: `${prompterSettings.height}dvh`,
+            opacity: prompterSettings.opacity / 100,
+          }}
+        >
         <div
           className="mobile-teleprompter-title"
           onPointerDown={(event) => {
@@ -313,6 +426,7 @@ export default function MobileApp() {
         >
           <span><i>⠿</i> 提词器 <small>拖动位置</small></span>
           <div>
+            <button onClick={collapsePrompter} aria-label="收起提词器">收起</button>
             <button onClick={() => setPrompterSettingsOpen((value) => !value)}>设置</button>
             <button onClick={() => setEditingScript((value) => !value)}>{editingScript ? "完成" : "编辑"}</button>
           </div>
@@ -344,14 +458,31 @@ export default function MobileApp() {
           <span>提词内容不会录入视频</span>
           {!editingScript && <button className={scrolling ? "active" : ""} onClick={() => setScrolling((value) => !value)}>{scrolling ? "暂停" : "滚动"}</button>}
         </footer>
-      </section>
+        </section>}
 
       {error && <div className="mobile-studio-error">{error}</div>}
+
+      <div className="mobile-beauty-control">
+        <button className={beautyActive ? "active" : ""} disabled={status === "recording" || status === "saving"} onClick={() => setBeautyOpen((value) => !value)}>美颜</button>
+        {beautyOpen && (
+          <div className="mobile-beauty-panel">
+            <header><strong>轻美颜</strong><small>效果会录入视频</small></header>
+            <label>磨皮 <b>{smoothing}</b><input type="range" min="0" max="3" step="1" value={smoothing} onChange={(event) => setSmoothing(Number(event.target.value))} /></label>
+            <label>提亮 <b>{brightness}%</b><input type="range" min="0" max="15" step="1" value={brightness} onChange={(event) => setBrightness(Number(event.target.value))} /></label>
+            <div className="mobile-face-slimming-note"><span>瘦脸</span><small>需要人脸关键点模型，暂未开启</small></div>
+            <p>美颜会增加手机处理量；如果掉帧，把磨皮调回 0。</p>
+          </div>
+        )}
+      </div>
 
       <div className="mobile-studio-controls">
         <button onClick={() => setMirrored((value) => !value)} disabled={facingMode === "environment"}>镜像</button>
         {status === "recording" ? (
           <button className="mobile-record-button recording" onClick={stopRecording} aria-label="停止录制"><i /></button>
+        ) : status === "saving" ? (
+          <button className="mobile-record-button saving" disabled aria-label="正在保存"><i>···</i></button>
+        ) : !stream ? (
+          <button className="mobile-record-button test-camera" onClick={() => void openCamera()} aria-label="测试摄像头"><i>◉</i></button>
         ) : (
           <button className="mobile-record-button" onClick={() => void startRecording()} aria-label="开始录制"><i /></button>
         )}
@@ -359,22 +490,22 @@ export default function MobileApp() {
       </div>
       <div className="mobile-recording-state">
         <span className={status === "recording" ? "live" : ""} />
-        {status === "recording" ? `录制中 ${formatTime(elapsedMs)}` : stream ? "准备就绪" : "点击录制连接摄像头"}
+        {status === "recording" ? `录制中 ${formatTime(elapsedMs)}` : status === "saving" ? "正在保存视频…" : stream ? "画面确认完成 · 点击红色按钮录制" : "先测试摄像头"}
       </div>
 
       {recordingsOpen && (
         <section className="mobile-recordings-sheet">
           <header>
             <div><strong>录制文件</strong><span>{recordings.length} 条 · 保存在当前设备</span></div>
-            <button onClick={() => { setRecordingsOpen(false); if (status === "complete") setStatus("preview"); }}>×</button>
+            <button onClick={closeRecordings}>×</button>
           </header>
-          {selectedRecording && <video key={selectedRecording.id} src={selectedRecording.url} controls playsInline />}
+          {playback && <video ref={playbackVideoRef} key={playback.id} src={playback.url} controls playsInline />}
           <div className="mobile-recordings-list">
             {recordings.length === 0 ? (
               <div className="mobile-recordings-empty">还没有录制文件</div>
             ) : recordings.map((recording, index) => (
               <article className={recording.id === selectedRecording?.id ? "active" : ""} key={recording.id}>
-                <button className="mobile-recording-select" onClick={() => setSelectedRecordingId(recording.id)}>
+                <button className="mobile-recording-select" onClick={() => void openRecording(recording)}>
                   <i>▶</i>
                   <span><strong>Take {recordings.length - index}</strong><small>{new Date(recording.createdAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })} · {formatTime(recording.durationMs)} · {(recording.sizeBytes / 1024 / 1024).toFixed(1)} MB</small></span>
                 </button>
@@ -383,7 +514,7 @@ export default function MobileApp() {
               </article>
             ))}
           </div>
-          <button className="mobile-recordings-close" onClick={() => { setRecordingsOpen(false); setStatus("preview"); }}>继续拍摄</button>
+          <button className="mobile-recordings-close" onClick={closeRecordings}>继续拍摄</button>
         </section>
       )}
     </main>

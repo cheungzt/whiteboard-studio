@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from "dexie";
 import type { Project, Scene, Take } from "./types";
+import { toMobileRecordingMeta, type MobileRecordingMeta } from "./mobileRecording";
 
 type SceneRow = Scene & { order: number; updatedAt: number };
 type TakeRow = Omit<Take, "blob"> & { blob: Blob };
@@ -17,6 +18,7 @@ class StudioDatabase extends Dexie {
   takes!: EntityTable<TakeRow, "id">;
   media!: EntityTable<LocalMedia, "id">;
   projects!: EntityTable<Project, "id">;
+  mobileRecordings!: EntityTable<MobileRecordingMeta, "id">;
 
   constructor() {
     super("whiteboard-studio");
@@ -34,6 +36,13 @@ class StudioDatabase extends Dexie {
       takes: "id, sceneId, createdAt",
       media: "id, createdAt",
       projects: "id, updatedAt",
+    });
+    this.version(4).stores({
+      scenes: "id, projectId, order, updatedAt",
+      takes: "id, sceneId, createdAt",
+      media: "id, createdAt",
+      projects: "id, updatedAt",
+      mobileRecordings: "id, createdAt",
     });
   }
 }
@@ -111,3 +120,40 @@ export async function saveLocalVideo(file: File) {
 }
 
 export const loadLocalMedia = (id: string) => db.media.get(id);
+
+export async function saveMobileRecording(take: Take) {
+  const mediaId = `mobile-${take.id}`;
+  const meta = toMobileRecordingMeta(take, mediaId);
+  await db.transaction("rw", db.media, db.mobileRecordings, async () => {
+    await db.media.put({
+      id: mediaId,
+      name: `take-one-${take.createdAt}`,
+      mimeType: take.mimeType,
+      sizeBytes: take.sizeBytes,
+      createdAt: take.createdAt,
+      blob: take.blob,
+    });
+    await db.mobileRecordings.put(meta);
+  });
+  return meta;
+}
+
+export const loadMobileRecordings = () => db.mobileRecordings.orderBy("createdAt").reverse().toArray();
+
+export async function loadMobileRecordingBlob(recording: MobileRecordingMeta) {
+  return (await db.media.get(recording.mediaId))?.blob;
+}
+
+export async function deleteMobileRecording(recording: MobileRecordingMeta) {
+  await db.transaction("rw", db.media, db.mobileRecordings, async () => {
+    await db.media.delete(recording.mediaId);
+    await db.mobileRecordings.delete(recording.id);
+  });
+}
+
+export async function migrateLegacyMobileRecordings(sceneId: string) {
+  if (await db.mobileRecordings.count()) return;
+  const legacy = await loadTakes(sceneId);
+  for (const take of legacy) await saveMobileRecording(take);
+  if (legacy.length) await db.takes.bulkDelete(legacy.map((take) => take.id));
+}
