@@ -19,6 +19,7 @@ class StudioDatabase extends Dexie {
   media!: EntityTable<LocalMedia, "id">;
   projects!: EntityTable<Project, "id">;
   mobileRecordings!: EntityTable<MobileRecordingMeta, "id">;
+  mobileChunks!: EntityTable<{ id: string; recordingId: string; index: number; blob: Blob }, "id">;
 
   constructor() {
     super("whiteboard-studio");
@@ -43,6 +44,9 @@ class StudioDatabase extends Dexie {
       media: "id, createdAt",
       projects: "id, updatedAt",
       mobileRecordings: "id, createdAt",
+    });
+    this.version(5).stores({
+      mobileChunks: "id, recordingId, [recordingId+index]",
     });
   }
 }
@@ -141,12 +145,39 @@ export async function saveMobileRecording(take: Take) {
 export const loadMobileRecordings = () => db.mobileRecordings.orderBy("createdAt").reverse().toArray();
 
 export async function loadMobileRecordingBlob(recording: MobileRecordingMeta) {
+  if (recording.chunked) {
+    const chunks = await db.mobileChunks.where("recordingId").equals(recording.id).sortBy("index");
+    return chunks.length ? new Blob(chunks.map((chunk) => chunk.blob), { type: recording.mimeType }) : undefined;
+  }
   return (await db.media.get(recording.mediaId))?.blob;
 }
 
+export async function beginMobileRecording(recording: MobileRecordingMeta) {
+  await db.mobileRecordings.put(recording);
+}
+
+export async function appendMobileChunk(recordingId: string, blob: Blob, index: number, durationMs: number) {
+  await db.transaction("rw", db.mobileChunks, db.mobileRecordings, async () => {
+    await db.mobileChunks.put({ id: `${recordingId}:${index}`, recordingId, index, blob });
+    const meta = await db.mobileRecordings.get(recordingId);
+    if (!meta) throw new Error("Missing recording");
+    await db.mobileRecordings.update(recordingId, {
+      sizeBytes: meta.sizeBytes + blob.size,
+      durationMs,
+      mimeType: blob.type || meta.mimeType,
+    });
+  });
+}
+
+export async function finishMobileRecording(id: string, durationMs: number) {
+  await db.mobileRecordings.update(id, { incomplete: false, durationMs });
+  return db.mobileRecordings.get(id);
+}
+
 export async function deleteMobileRecording(recording: MobileRecordingMeta) {
-  await db.transaction("rw", db.media, db.mobileRecordings, async () => {
+  await db.transaction("rw", db.media, db.mobileRecordings, db.mobileChunks, async () => {
     await db.media.delete(recording.mediaId);
+    await db.mobileChunks.where("recordingId").equals(recording.id).delete();
     await db.mobileRecordings.delete(recording.id);
   });
 }

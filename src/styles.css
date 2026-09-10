@@ -213,13 +213,15 @@ button { color: inherit; }
 .mobile-teleprompter-title button { min-height: 30px; padding: 5px 7px; font-size: 11px; }
 .mobile-teleprompter button,
 .mobile-studio-controls > button,
+.mobile-recordings-sheet button,
 .mobile-take-sheet button {
   min-height: 34px; padding: 7px 11px; color: #fff; border: 1px solid #ffffff2b;
   border-radius: 9px; background: #ffffff12; font-size: 12px; font-weight: 600;
 }
 .mobile-teleprompter textarea {
-  width: 100%; height: 100%; padding: 15px; resize: none; color: #fff; border: 0; outline: 0;
-  background: transparent; font: 600 20px/1.6 var(--studio-ui-font);
+  width: 100%; height: 100%; padding: 14px 17px; resize: none; color: #fff; border: 0; outline: 0;
+  background: transparent; font: 600 30px/1.55 var(--studio-ui-font);
+  text-align: left; -webkit-text-size-adjust: none; text-size-adjust: none;
 }
 .mobile-teleprompter textarea::placeholder { color: #ffffff58; }
 .mobile-prompter-settings {
@@ -234,7 +236,8 @@ button { color: inherit; }
 .mobile-prompter-settings > button { align-self: end; min-height: 32px; }
 .mobile-prompt-copy {
   min-height: 0; padding: 14px 17px; overflow: auto; white-space: pre-wrap; overscroll-behavior: contain;
-  font-weight: 650; line-height: 1.55; text-align: center; text-wrap: balance; scrollbar-width: none;
+  font-family: var(--studio-ui-font); font-weight: 600; line-height: 1.55; text-align: left;
+  overflow-wrap: break-word; scrollbar-width: none; -webkit-text-size-adjust: none; text-size-adjust: none;
 }
 .mobile-prompt-copy::-webkit-scrollbar { display: none; }
 .mobile-prompt-spacer { height: 65%; }
@@ -287,10 +290,12 @@ button { color: inherit; }
 .mobile-recording-state > span.live { background: #ff4848; box-shadow: 0 0 0 4px #ff484828; }
 .mobile-recordings-sheet {
   position: absolute; z-index: 10; inset: auto 10px max(10px, env(safe-area-inset-bottom));
-  max-height: calc(100dvh - 20px); padding: 11px; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 9px;
+  max-height: calc(100dvh - 20px); padding: 11px; display: flex; flex-direction: column; gap: 9px;
   border: 1px solid #ffffff30; border-radius: 16px; background: #121310f2;
   box-shadow: 0 20px 60px #000a; backdrop-filter: blur(16px);
 }
+.mobile-recordings-sheet > :not(.mobile-recordings-list) { flex-shrink: 0; }
+.mobile-recordings-error { margin: 0; color: #ffaaa4; font-size: 12px; line-height: 1.5; }
 .mobile-recordings-sheet > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mobile-recordings-sheet > header > div { display: grid; gap: 2px; }
 .mobile-recordings-sheet > header strong { font-size: 15px; }
