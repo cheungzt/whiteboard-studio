@@ -13,7 +13,11 @@ import { useStudioStore } from "./store";
 import { applyThemeToElements, getExcalidrawUiTheme, getTheme, SHAPE_THEMES } from "./themes";
 import type { AspectRatio, FontId, Project, Scene, Take } from "./types";
 import { useRecorder } from "./recording/useRecorder";
-import { formatCameraCapture } from "./recording/mediaQuality";
+import {
+  formatCameraCapture,
+  getRecordingDimensions,
+  HIGH_QUALITY_VIDEO_BITS_PER_SECOND,
+} from "./recording/mediaQuality";
 import { MediaPopover } from "./MediaPopover";
 import { clipRectToCanvas, type CanvasRect } from "./recording/embedPlaceholder";
 import {
@@ -1124,8 +1128,7 @@ export default function App() {
     if (sw <= 0 || sh <= 0) return;
 
     const target = whiteboardCanvas.current;
-    const width = Math.max(1, Math.round(sw));
-    const height = Math.max(1, Math.round(sh));
+    const { width, height } = getRecordingDimensions(aspectRatio);
     if (target.width !== width || target.height !== height) {
       target.width = width;
       target.height = height;
@@ -1186,7 +1189,7 @@ export default function App() {
         targetHeight,
       );
     });
-  }, [screenCaptureStream]);
+  }, [aspectRatio, screenCaptureStream]);
 
   const recorder = useRecorder({
     sceneId: scene.id,
@@ -1457,7 +1460,12 @@ export default function App() {
     setWebCapturePending(true);
     try {
       const stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { displaySurface: "browser" },
+        video: {
+          displaySurface: "browser",
+          width: { ideal: 3840 },
+          height: { ideal: 2160 },
+          frameRate: { ideal: 30 },
+        },
         audio: true,
         preferCurrentTab: true,
         selfBrowserSurface: "include",
@@ -1905,7 +1913,10 @@ export default function App() {
                     <div className="camera-quality-readout" aria-live="polite">
                       <span>实际采集</span>
                       <b>{formatCameraCapture(cameraCaptureSettings)}</b>
-                      <small>最高质量 · 1080p 输出 · 24 Mbps</small>
+                      <small>
+                        4K 输出 · {Math.round((recorder.encodingVideoBitsPerSecond || HIGH_QUALITY_VIDEO_BITS_PER_SECOND) / 1_000_000)} Mbps
+                        {recorder.encodingVideoBitsPerSecond ? " 实际编码" : " 目标码率"}
+                      </small>
                     </div>
                     <label>
                       <span>头像尺寸 <b>{cameraScale}%</b></span>

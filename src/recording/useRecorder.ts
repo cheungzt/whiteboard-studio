@@ -10,16 +10,11 @@ import { transition } from "./stateMachine";
 import { wrapTextLines } from "./textLayout";
 import {
   createHighQualityRecorderOptions,
+  getRecordingDimensions,
   getSupportedRecordingMime,
   HIGH_QUALITY_CAMERA_PROFILES,
   HIGH_QUALITY_FRAME_RATE,
 } from "./mediaQuality";
-
-const PRESETS: Record<AspectRatio, { width: number; height: number }> = {
-  "16:9": { width: 1920, height: 1080 },
-  "3:4": { width: 1080, height: 1440 },
-  "9:16": { width: 1080, height: 1920 },
-};
 
 function drawMultilineText(
   ctx: CanvasRenderingContext2D,
@@ -71,6 +66,7 @@ export function useRecorder(options: RecorderOptions) {
   const [elapsedMs, setElapsedMs] = useState(0);
   const [countdown, setCountdown] = useState(0);
   const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
+  const [encodingVideoBitsPerSecond, setEncodingVideoBitsPerSecond] = useState(0);
   const statusRef = useRef<RecordingStatus>("idle");
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -136,7 +132,7 @@ export function useRecorder(options: RecorderOptions) {
     options.captureWhiteboard?.();
     const canvas = options.outputCanvas.current;
     if (!canvas) return;
-    const preset = PRESETS[options.aspectRatio];
+    const preset = getRecordingDimensions(options.aspectRatio);
     if (canvas.width !== preset.width || canvas.height !== preset.height) {
       canvas.width = preset.width;
       canvas.height = preset.height;
@@ -270,21 +266,31 @@ export function useRecorder(options: RecorderOptions) {
   ]);
 
   const startRenderLoop = useCallback(() => {
-    const render = () => {
-      drawFrame();
+    const frameInterval = 1000 / HIGH_QUALITY_FRAME_RATE;
+    let previousFrameAt = 0;
+    const render = (now: number) => {
+      if (now - previousFrameAt >= frameInterval) {
+        drawFrame();
+        previousFrameAt = now;
+      }
       rafRef.current = requestAnimationFrame(render);
     };
-    render();
+    rafRef.current = requestAnimationFrame(render);
   }, [drawFrame]);
 
   useEffect(() => {
     if (!mediaStream || (status !== "preview" && status !== "completed")) return;
+    const frameInterval = 1000 / HIGH_QUALITY_FRAME_RATE;
     let previewFrame = 0;
-    const renderPreview = () => {
-      drawFrame();
+    let previousFrameAt = 0;
+    const renderPreview = (now: number) => {
+      if (now - previousFrameAt >= frameInterval) {
+        drawFrame();
+        previousFrameAt = now;
+      }
       previewFrame = requestAnimationFrame(renderPreview);
     };
-    renderPreview();
+    previewFrame = requestAnimationFrame(renderPreview);
     return () => cancelAnimationFrame(previewFrame);
   }, [drawFrame, mediaStream, status]);
 
@@ -326,6 +332,7 @@ export function useRecorder(options: RecorderOptions) {
     ]);
     const mimeType = getSupportedRecordingMime();
     const recorder = new MediaRecorder(combined, createHighQualityRecorderOptions(mimeType));
+    setEncodingVideoBitsPerSecond(recorder.videoBitsPerSecond || 0);
     recorderRef.current = recorder;
     chunksRef.current = [];
     recorder.ondataavailable = (event) => {
@@ -408,6 +415,7 @@ export function useRecorder(options: RecorderOptions) {
     elapsedMs,
     countdown,
     mediaStream,
+    encodingVideoBitsPerSecond,
     requestDevices,
     beginRecording,
     pause,

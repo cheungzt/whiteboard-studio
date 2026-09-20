@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createHighQualityRecorderOptions,
   formatCameraCapture,
+  getRecordingDimensions,
   getHighQualityCameraProfiles,
   HIGH_QUALITY_CAMERA_PROFILES,
 } from "./mediaQuality";
@@ -9,7 +10,7 @@ import {
 describe("createHighQualityRecorderOptions", () => {
   it("keeps the high bitrate when the browser does not expose a preferred MIME type", () => {
     expect(createHighQualityRecorderOptions("")).toEqual({
-      videoBitsPerSecond: 24_000_000,
+      videoBitsPerSecond: 48_000_000,
       audioBitsPerSecond: 192_000,
     });
   });
@@ -17,9 +18,20 @@ describe("createHighQualityRecorderOptions", () => {
   it("adds a supported MIME type without changing the quality settings", () => {
     expect(createHighQualityRecorderOptions("video/webm;codecs=vp9,opus")).toEqual({
       mimeType: "video/webm;codecs=vp9,opus",
-      videoBitsPerSecond: 24_000_000,
+      videoBitsPerSecond: 48_000_000,
       audioBitsPerSecond: 192_000,
     });
+  });
+});
+
+describe("maximum quality recording output", () => {
+  it("uses a 4K canvas for landscape recording", () => {
+    expect(getRecordingDimensions("16:9")).toEqual({ width: 3840, height: 2160 });
+  });
+
+  it("keeps a 2160px short edge for portrait recording", () => {
+    expect(getRecordingDimensions("3:4")).toEqual({ width: 2160, height: 2880 });
+    expect(getRecordingDimensions("9:16")).toEqual({ width: 2160, height: 3840 });
   });
 });
 
